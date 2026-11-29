@@ -74,31 +74,35 @@ export function TrendingCarousel({ items }: { items: Media[] }) {
   const dragStartX = useRef(0);
   const dragScrollX = useRef(0);
 
-  const onMouseDown = (e: React.MouseEvent) => {
-    if (!containerRef.current) return;
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !containerRef.current) return;
     isDraggingRef.current = true;
     setPaused(true);
     dragStartX.current = e.clientX;
     dragScrollX.current = containerRef.current.scrollLeft;
+    e.currentTarget.setPointerCapture(e.pointerId);
   };
 
-  const onMouseMove = (e: React.MouseEvent) => {
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!isDraggingRef.current || !containerRef.current) return;
     const dx = e.clientX - dragStartX.current;
     containerRef.current.scrollLeft = dragScrollX.current - dx;
   };
 
-  const onMouseUp = () => {
+  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     isDraggingRef.current = false;
     setPaused(false);
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
   };
 
-  const onMouseEnter = () => {
+  const onPointerEnter = () => {
     setPaused(true);
   };
 
-  const onMouseLeave = () => {
-    setPaused(false);
+  const onPointerLeave = () => {
+    if (!isDraggingRef.current) setPaused(false);
   };
 
   return (
@@ -111,11 +115,12 @@ export function TrendingCarousel({ items }: { items: Media[] }) {
 
       <div
         ref={containerRef}
-        onMouseDown={onMouseDown}
-        onMouseMove={onMouseMove}
-        onMouseUp={onMouseUp}
-        onMouseEnter={onMouseEnter}
-        onMouseLeave={onMouseLeave}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        onPointerEnter={onPointerEnter}
+        onPointerLeave={onPointerLeave}
         className="trending-track flex gap-4 select-none"
         style={{
           padding: '0.75rem 0.25rem 1rem',
