@@ -167,6 +167,7 @@ jobs:
       - name: Lancer l'agent (primary)
         id: primary
         if: steps.issue.outputs.issue_number != ''
+        timeout-minutes: 48
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -179,6 +180,7 @@ jobs:
       - name: Lancer l'agent (fallback 1)
         id: fallback
         if: steps.issue.outputs.issue_number != '' && steps.primary.outcome == 'failure'
+        timeout-minutes: 28
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -192,6 +194,7 @@ jobs:
       - name: Lancer l'agent (fallback 2)
         id: fallback2
         if: steps.issue.outputs.issue_number != '' && steps.primary.outcome == 'failure' && steps.fallback.outcome == 'failure'
+        timeout-minutes: 28
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -206,6 +209,7 @@ jobs:
       - name: Lancer l'agent (fallback 3)
         id: fallback3
         if: steps.issue.outputs.issue_number != '' && steps.primary.outcome == 'failure' && steps.fallback.outcome == 'failure' && steps.fallback2.outcome == 'failure'
+        timeout-minutes: 28
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -219,6 +223,7 @@ jobs:
       - name: Lancer l'agent (fallback 4)
         id: fallback4
         if: steps.issue.outputs.issue_number != '' && steps.primary.outcome == 'failure' && steps.fallback.outcome == 'failure' && steps.fallback2.outcome == 'failure' && steps.fallback3.outcome == 'failure'
+        timeout-minutes: 28
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -229,9 +234,19 @@ jobs:
             --file "$PROMPT_FILE" \
             -- "Analyze issue #$ISSUE_NUMBER following the procedure in the prompt."
 
+      - name: Nettoyer les agents restants
+        # Un step tue par son timeout peut laisser opencode orphelin. On nettoie
+        # avant le handoff pour ne jamais lancer deux agents sur le meme workspace.
+        if: always() && steps.issue.outputs.issue_number != ''
+        run: |
+          pkill -TERM -f '[o]pencode run --model' 2>/dev/null || true
+          sleep 2
+          pkill -KILL -f '[o]pencode run --model' 2>/dev/null || true
+
       - name: Verifier le handoff produit
         id: handoff-check
         if: steps.issue.outputs.issue_number != ''
+        timeout-minutes: 2
         env:
           HANDOFF_FILE: ${{ env.HANDOFF_FILE }}
         run: |
@@ -252,28 +267,41 @@ jobs:
         # scraper_verify.py (if: always) qui reste la porte unique.
         continue-on-error: true
         if: steps.issue.outputs.issue_number != '' && steps.handoff-check.outputs.valid == 'true'
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ steps.issue.outputs.issue_number }}
         run: |
           python3 "$SUBMIT_SCRIPT"
 
+      - name: Verifier s'il y a des PRs a revoir
+        id: prcheck
+        if: steps.issue.outputs.issue_number != '' && steps.handoff-check.outputs.valid == 'true'
+        run: |
+          if [ -s "$PR_LIST_FILE" ] && python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert isinstance(d, list) and len(d) > 0" "$PR_LIST_FILE" 2>/dev/null; then
+            echo "has_prs=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_prs=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Verifier les PRs (reviewer)
         id: review
-        if: steps.issue.outputs.issue_number != '' && steps.handoff-check.outputs.valid == 'true'
+        if: steps.issue.outputs.issue_number != '' && steps.handoff-check.outputs.valid == 'true' && steps.prcheck.outputs.has_prs == 'true'
+        timeout-minutes: 20
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ steps.issue.outputs.issue_number }}
         run: |
-          opencode run --model "$FALLBACK_MODEL" --variant max --thinking --auto \
+          opencode run --model "$PRIMARY_MODEL" --variant max --thinking --auto \
             --file "$REVIEW_PROMPT_FILE" \
             -- "Review the PRs listed in $PR_LIST_FILE following the reviewer prompt. Also read the handoff at $HANDOFF_FILE: if close=true but any entry is unresolved (IGNORE due to dead site/anti-bot), you MUST flag FAIL on that PR list. Independently verify, like a human senior engineer would: fetch the site HTML and check the new selectors extract real links."
         shell: bash
 
       - name: Verifier les PRs (reviewer fallback 2)
         id: review-fallback2
-        if: steps.issue.outputs.issue_number != '' && steps.handoff-check.outputs.valid == 'true' && steps.review.outcome == 'failure'
+        if: steps.issue.outputs.issue_number != '' && steps.handoff-check.outputs.valid == 'true' && steps.prcheck.outputs.has_prs == 'true' && steps.review.outcome == 'failure'
+        timeout-minutes: 15
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -287,7 +315,8 @@ jobs:
 
       - name: Verifier les PRs (reviewer fallback 3)
         id: review-fallback3
-        if: steps.issue.outputs.issue_number != '' && steps.handoff-check.outputs.valid == 'true' && steps.review.outcome == 'failure' && steps.review-fallback2.outcome == 'failure'
+        if: steps.issue.outputs.issue_number != '' && steps.handoff-check.outputs.valid == 'true' && steps.prcheck.outputs.has_prs == 'true' && steps.review.outcome == 'failure' && steps.review-fallback2.outcome == 'failure'
+        timeout-minutes: 15
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -300,7 +329,8 @@ jobs:
 
       - name: Verifier les PRs (reviewer fallback 4)
         id: review-fallback4
-        if: steps.issue.outputs.issue_number != '' && steps.handoff-check.outputs.valid == 'true' && steps.review.outcome == 'failure' && steps.review-fallback2.outcome == 'failure' && steps.review-fallback3.outcome == 'failure'
+        if: steps.issue.outputs.issue_number != '' && steps.handoff-check.outputs.valid == 'true' && steps.prcheck.outputs.has_prs == 'true' && steps.review.outcome == 'failure' && steps.review-fallback2.outcome == 'failure' && steps.review-fallback3.outcome == 'failure'
+        timeout-minutes: 15
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -313,6 +343,7 @@ jobs:
 
       - name: Appliquer verdicts et merger
         if: steps.issue.outputs.issue_number != '' && steps.handoff-check.outputs.valid == 'true'
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ steps.issue.outputs.issue_number }}
@@ -321,6 +352,7 @@ jobs:
 
       - name: Verification finale (independante de l'agent)
         if: always() && steps.issue.outputs.issue_number != ''
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ steps.issue.outputs.issue_number }}
