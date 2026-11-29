@@ -33,12 +33,12 @@ export function Footer() {
       <div className="max-w-7xl mx-auto px-4 py-12">
         <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
           <div className="md:col-span-2">
-            <h4 className="text-sm font-semibold mb-3 text-foreground">{aboutTitle}</h4>
+            <h3 className="text-sm font-semibold mb-3 text-foreground">{aboutTitle}</h3>
             <p className="text-xs text-muted-foreground leading-relaxed max-w-md">{aboutText1}</p>
             <p className="text-[11px] text-muted-foreground/50 mt-3 leading-relaxed max-w-md">{aboutText2}</p>
           </div>
           <div>
-            <h4 className="text-sm font-semibold mb-3 text-foreground">{linksTitle}</h4>
+            <h3 className="text-sm font-semibold mb-3 text-foreground">{linksTitle}</h3>
             <ul className="space-y-2">
               {LIENS.map((l) => (
                 <li key={l.href}>
@@ -50,7 +50,7 @@ export function Footer() {
             </ul>
           </div>
           <div>
-            <h4 className="text-sm font-semibold mb-3 text-foreground">{catTitle}</h4>
+            <h3 className="text-sm font-semibold mb-3 text-foreground">{catTitle}</h3>
             <ul className="space-y-2">
               {CATEGORIES.map((c) => (
                 <li key={c.href}>
