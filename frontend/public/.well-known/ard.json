@@ -1,0 +1,28 @@
+{
+  "entries": [
+    {
+      "identifier": "urn:air:webmediia.cfd:llms",
+      "displayName": "WebMediia agent guide",
+      "type": "text/plain",
+      "url": "https://www.webmediia.cfd/llms.txt",
+      "description": "Machine-readable guide to WebMediia's public catalog pages and URL patterns for films, series, anime, games, books, and light novels.",
+      "representativeQueries": [
+        "Find a streaming page for a film on WebMediia",
+        "List WebMediia catalog sections and URL patterns",
+        "Discover anime, manga, game, and book pages on WebMediia"
+      ],
+      "tags": [
+        "streaming",
+        "catalog",
+        "directory",
+        "films",
+        "series",
+        "anime",
+        "books",
+        "games"
+      ],
+      "version": "1.0.0",
+      "updatedAt": "2026-11-29T00:00:00Z"
+    }
+  ]
+}

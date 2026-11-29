@@ -148,7 +148,7 @@ function GenreContent({ genre, displayName }: Props) {
         ))}
       </div>
 
-      <TypeContent key={activeTab} type={activeTab} label={MEDIA_TABS.find(t => t.type === activeTab)?.label} genreParam={genreParam} />
+      <TypeContent key={activeTab} type={activeTab} label={MEDIA_TABS.find(t => t.type === activeTab)?.label ?? activeTab} genreParam={genreParam} />
     </div>
   );
 }
