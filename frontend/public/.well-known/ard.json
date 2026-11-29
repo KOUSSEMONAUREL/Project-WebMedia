@@ -1,11 +1,57 @@
 {
   "entries": [
     {
-      "identifier": "urn:air:webmediia.cfd:llms",
-      "displayName": "WebMediia agent guide",
-      "type": "text/plain",
-      "url": "https://www.webmediia.cfd/llms.txt",
-      "description": "Machine-readable guide to WebMediia's public catalog pages and URL patterns for films, series, anime, games, books, and light novels.",
+      "identifier": "urn:air:webmediia.cfd:catalog",
+      "displayName": "WebMediia catalog",
+      "type": "application/ai-catalog+json",
+      "data": {
+        "name": "WebMediia",
+        "description": "Streaming directory for films, series, anime, manga, webtoons, games, books, and light novels.",
+        "homepage": "https://www.webmediia.cfd/",
+        "resources": [
+          {
+            "name": "Home",
+            "url": "https://www.webmediia.cfd/",
+            "description": "Recommendations and trending catalog content."
+          },
+          {
+            "name": "Films",
+            "url": "https://www.webmediia.cfd/films",
+            "description": "Film catalog by genre and popularity."
+          },
+          {
+            "name": "Series",
+            "url": "https://www.webmediia.cfd/series",
+            "description": "TV series catalog."
+          },
+          {
+            "name": "Anime",
+            "url": "https://www.webmediia.cfd/animes",
+            "description": "Anime catalog."
+          },
+          {
+            "name": "Manga and webtoons",
+            "url": "https://www.webmediia.cfd/webtoons",
+            "description": "Manga and webtoon catalog."
+          },
+          {
+            "name": "Games",
+            "url": "https://www.webmediia.cfd/games",
+            "description": "Video game catalog."
+          },
+          {
+            "name": "Books",
+            "url": "https://www.webmediia.cfd/books",
+            "description": "Book catalog."
+          },
+          {
+            "name": "Light novels",
+            "url": "https://www.webmediia.cfd/novels",
+            "description": "Light novel catalog."
+          }
+        ]
+      },
+      "description": "Machine-readable catalog of WebMediia's public sections and URL patterns for films, series, anime, games, books, and light novels.",
       "representativeQueries": [
         "Find a streaming page for a film on WebMediia",
         "List WebMediia catalog sections and URL patterns",
