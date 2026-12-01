@@ -14,8 +14,7 @@
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
-    "test:db": "tsx test-db.ts",
-    "cleanup:comic-chapters": "tsx scripts/cleanup-comic-chapters.ts"
+    "test:db": "tsx test-db.ts"
   },
   "keywords": [
     "cloudflare",
