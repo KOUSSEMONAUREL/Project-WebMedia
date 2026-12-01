@@ -1,4 +1,4 @@
-import { scrapeMedia, MediaTarget } from './pipeline';
+import { scrapeMedia, MediaTarget, ScrapeResult } from './pipeline';
 import type { BaseScraper } from '../engine/base';
 import { createLog } from './log.js';
 import { isIngestableUrl } from './url';
@@ -67,7 +67,7 @@ function chunk<T>(items: T[], size: number): T[][] {
   return chunks;
 }
 
-interface IngestLink {
+export interface IngestLink {
   source_site: string;
   player_host: string;
   url: string;
@@ -130,67 +130,63 @@ async function saveLinkBatch(mediaId: string, links: IngestLink[], depth = 0): P
   }
 }
 
-export async function processMedia(media: MediaTarget): Promise<{ chaptersSaved: number; sourcesMatched: number }> {
-  const { results, sourcesMatched } = await scrapeMedia(media);
-  let chaptersSaved = 0;
+function toRootLink(result: ScrapeResult, mediaType: string): IngestLink {
+  let playerHost = result.source;
+  try { playerHost = new URL(result.rootUrl).hostname; } catch { /* relative url */ }
+
+  return {
+    source_site: result.source,
+    player_host: playerHost,
+    url: result.rootUrl,
+    qualite: mediaType === 'comic' ? 'comic' : 'webtoon',
+    langue: 'EN',
+  };
+}
+
+/**
+ * Un seul lien par site, toujours l'URL de la fiche du titre.
+ *
+ * Le scraper cherche le titre, puis garde la page du titre sur chaque site ou
+ * il le trouve. Si le titre est trouve sur 5 sites, on garde 5 liens de fiche.
+ * On ne garde jamais un lien par chapitre.
+ *
+ * Avant, les comics enregistraient chaque chapitre de chaque miroir. Un titre
+ * de 800 chapitres trouve sur 4 sites produisait donc des milliers de lignes
+ * `liens`, et le compteur `active_links_count` devenait faux. Les chapitres
+ * restent disponibles via le site; la DB ne garde que le point d'entree.
+ */
+export function collectRootLinks(results: ScrapeResult[], mediaType: string): IngestLink[] {
+  const links: IngestLink[] = [];
+  const seen = new Set<string>();
 
   for (const result of results) {
     if (!isIngestableUrl(result.rootUrl)) {
       console.warn(`    Skip invalid rootUrl (${result.source}): ${JSON.stringify(result.rootUrl)}`);
       continue;
     }
-
-    if (media.type === 'comic' && result.chapters.length > 0) {
-      const chapters = result.chapters.filter(chapter => isIngestableUrl(chapter.url));
-      if (chapters.length !== result.chapters.length) {
-        console.warn(`    Skip ${result.chapters.length - chapters.length} invalid chapter URL(s) (${result.source})`);
-      }
-
-      const seen = new Set<string>();
-      const links: IngestLink[] = chapters
-        .filter(chapter => {
-          if (seen.has(chapter.url)) return false;
-          seen.add(chapter.url);
-          return true;
-        })
-        .map(chapter => {
-          let playerHost = result.source;
-          try { playerHost = new URL(chapter.url).hostname; } catch { /* relative url */ }
-          return {
-            source_site: result.source,
-            player_host: playerHost,
-            url: chapter.url,
-            qualite: 'comic',
-            langue: 'EN',
-          };
-        });
-
-      for (const batch of chunk(links, INGEST_BATCH_SIZE)) {
-        chaptersSaved += await saveLinkBatch(result.mediaId, batch);
-      }
-    } else {
-      // Webtoon/manga: un seul rootUrl. On S'EFFACE si aucun chapitre n'a été
-      // trouvé ET que l'URL ressemble à une page générique (search/home), pour
-      // ne pas re-injecter les URLs polluées (searchadvance, /chapters, reader/en).
-      if (result.chapters.length === 0 && isGenericUrl(result.rootUrl)) {
-        console.warn(`    Skip generic rootUrl (${result.source}): ${result.rootUrl}`);
-        continue;
-      }
-
-      let playerHost = result.source;
-      try { playerHost = new URL(result.rootUrl).hostname; } catch { /* relative url */ }
-
-      chaptersSaved += await saveLinkBatch(result.mediaId, [{
-        source_site: result.source,
-        player_host: playerHost,
-        url: result.rootUrl,
-        qualite: 'webtoon',
-        langue: 'EN',
-      }]);
+    if (isGenericUrl(result.rootUrl)) {
+      console.warn(`    Skip generic rootUrl (${result.source}): ${result.rootUrl}`);
+      continue;
     }
+    if (seen.has(result.rootUrl)) continue;
+
+    seen.add(result.rootUrl);
+    links.push(toRootLink(result, mediaType));
   }
 
-  return { chaptersSaved, sourcesMatched };
+  return links;
+}
+
+export async function processMedia(media: MediaTarget): Promise<{ linksSaved: number; sourcesMatched: number }> {
+  const { results, sourcesMatched } = await scrapeMedia(media);
+  const links = collectRootLinks(results, media.type);
+  let linksSaved = 0;
+
+  for (const batch of chunk(links, INGEST_BATCH_SIZE)) {
+    linksSaved += await saveLinkBatch(media.id, batch);
+  }
+
+  return { linksSaved, sourcesMatched };
 }
 
 if (process.argv[1]?.endsWith('worker.ts')) {
@@ -210,7 +206,7 @@ if (process.argv[1]?.endsWith('worker.ts')) {
         type, externalId: null,
         metadataSource: null, synopsis: null,
       } as any);
-      console.log(`[DIRECT] Found ${result.chaptersSaved} link(s) for '${title}'`);
+      console.log(`[DIRECT] Found ${result.linksSaved} link(s) for '${title}'`);
       process.exit(0);
     });
   } else if (mode === '--queue') {
@@ -315,12 +311,12 @@ if (process.argv[1]?.endsWith('worker.ts')) {
             type: media.type, externalId: media.external_id,
             metadataSource: media.metadata_source, synopsis: media.synopsis,
           });
-          linksSaved += result.chaptersSaved;
+          linksSaved += result.linksSaved;
 
-          if (result.chaptersSaved > 0) {
+          if (result.linksSaved > 0) {
             await withDbRetry('mark completed', () => sb`UPDATE scraping_jobs SET status = 'completed', updated_at = NOW() WHERE id = ${job.id}`);
             currentJobId = null;
-            log.success(`Saved ${result.chaptersSaved} link(s)`);
+            log.success(`Saved ${result.linksSaved} link(s)`);
           } else if (result.sourcesMatched === 0) {
             // Aucun des scrapers ne porte ce titre. Distinct de `failed` : le job a
             // bien ete traite, le media n'est simplement pas dans les sources, ou
@@ -345,7 +341,7 @@ if (process.argv[1]?.endsWith('worker.ts')) {
             // le message doit le dire pour que le regex de l'orchestrateur le
             // classe en erreur de pile et non en disparition de la source.
             if (job.attempts >= MAX_ATTEMPTS) {
-              await withDbRetry('mark failed', () => sb`UPDATE scraping_jobs SET status = 'failed', last_error = ${`No chapters on ${result.sourcesMatched} matched source(s)`}, updated_at = NOW() WHERE id = ${job.id}`);
+              await withDbRetry('mark failed', () => sb`UPDATE scraping_jobs SET status = 'failed', last_error = ${`No usable root link on ${result.sourcesMatched} matched source(s)`}, updated_at = NOW() WHERE id = ${job.id}`);
               currentJobId = null;
               log.error(`Failed after ${job.attempts} attempts`);
             } else {
@@ -353,7 +349,7 @@ if (process.argv[1]?.endsWith('worker.ts')) {
               skippedJobIds.add(job.id);
               deferredRetries++;
               currentJobId = null;
-              log.retry('No chapters (retry differe)', job.attempts, MAX_ATTEMPTS);
+              log.retry('No usable link (retry differe)', job.attempts, MAX_ATTEMPTS);
             }
           }
         }

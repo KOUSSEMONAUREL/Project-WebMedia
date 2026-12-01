@@ -1,0 +1,51 @@
+name: Cleanup comic chapter links
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Supprimer reellement les liens de chapitres dans Neon/Turso'
+        required: true
+        type: boolean
+        default: false
+      queue:
+        description: 'Requeue dans Supabase les comics sans lien (necessite apply)'
+        required: true
+        type: boolean
+        default: false
+
+concurrency:
+  group: cleanup-comic-chapters
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: cd backend && npm ci
+
+      - name: Cleanup comic chapter links
+        env:
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+          SUPABASE_DATABASE_URL: ${{ secrets.SUPABASE_DATABASE_URL }}
+          INTERNAL_API_URL: ${{ secrets.INTERNAL_API_URL }}
+          INTERNAL_API_KEY: ${{ secrets.INTERNAL_API_KEY }}
+          NODE_OPTIONS: --dns-result-order=ipv4first
+          APPLY: ${{ inputs.apply }}
+          QUEUE: ${{ inputs.queue }}
+        run: |
+          ARGS=""
+          if [ "$APPLY" = "true" ]; then ARGS="$ARGS --apply"; fi
+          if [ "$QUEUE" = "true" ]; then ARGS="$ARGS --queue"; fi
+          echo "Arguments: $ARGS"
+          cd backend
+          npx tsx scripts/cleanup-comic-chapters.ts $ARGS
