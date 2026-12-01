@@ -851,6 +851,15 @@ Sondé le **2026-11-26** en IPv4 (`curl -4`), UA navigateur Chrome, sans tunnel.
 | `en/dorotoons` | `dorotoons.com` | BLOCKED | `GET /` et `GET /browse?sort=popular` → **302** vers `/__human?next=...`, corps vide, `server: cloudflare` ; `/__human?next=%2Fbrowse%3Fsort%3Dpopular` → **200**, **37 258 o**, `<title>Checking your browser — Doro Toons</title>`, formulaire `#hcForm` et challenge SHA-256 `solve("...", 17, ...)`. Le port de la PR #727 résolvait ce proof-of-work pour franchir le contrôle : PR **fermée sans merge**, aucun `.ts` commité. Gate local : timeout 15 s sur `/__human` (28,9 s mesurées) | Le site sert `/browse` et `/series/<slug>` sans proof-of-work ni `human check`, donc sans contournement anti-bot |
 | `en/manganelo` | `www.saiyanmanga.com` (redirige vers `www3.saiyanmanga.com`) | IGNORE | `GET https://www.saiyanmanga.com/` → **301** vers `https://www3.saiyanmanga.com/` ; `www3.saiyanmanga.com` → **NXDOMAIN** (aucun enregistrement A). L'ancien domaine `manganelo.com` répond **403** Cloudflare. La source upstream pointe désormais sur un hôte qui n'existe pas | `www3.saiyanmanga.com` résout et sert un catalogue lisible, ou l'upstream repointe vers un domaine vivant |
 
+## Cycle du 2026-11-29 (issue #745) : `all/hotcomics` déplacé et `en/manganelo` sur un hôte vivant
+
+Sondé les **2026-11-29 et 2026-11-30** en IPv4 (`curl -4`), UA navigateur Chrome, sans tunnel.
+
+| Extension | Domaine upstream | Verdict | Preuve | Condition de revivification |
+|---|---|---|---|---|
+| `all/hotcomics` | `hotcomics.io` | UNKNOWN | L'upstream a déplacé `en/hotcomics` vers `all/hotcomics`. `GET /en/ranking` → **403**, **5 593 o**, `<title>Just a moment...</title>` ; `GET /en/new` → **403**, **5 581 o**, même défi Cloudflare. `LIVE_UNVERIFIED: CI challenge`, `LOCAL_RECHECK: VPNGate` | Un `GET` sans navigateur rend le catalogue `/en/ranking` ou `/en/new` |
+| `en/manganelo` | `www.saiyanmanga.com/manga/asha-of-the-borderlands` | UNKNOWN | `www3.saiyanmanga.com` ne résout plus (NXDOMAIN), mais `GET https://www.saiyanmanga.com/` → **200**, **480 195 o**, **104** liens `/manga/...` : le catalogue est vivant. La fiche `/manga/asha-of-the-borderlands` → **403**, **5 742 o**, `<title>Just a moment...</title>`, `server: cloudflare`. `LIVE_UNVERIFIED: CI challenge`, `LOCAL_RECHECK: VPNGate` | La fiche `/manga/<slug>` est servie sans défi Cloudflare depuis la CI |
+
 ## Maintenance
 
 Ce registre est **modifié uniquement par les agents, et uniquement via PR** — jamais en
