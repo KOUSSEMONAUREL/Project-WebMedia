@@ -8,8 +8,10 @@ import postgres from 'postgres';
  * Cible : medias.type = 'comic' ET liens.quality = 'comic'.
  * Les liens racine de secours (quality = 'webtoon') sont conserves.
  *
- * Les comics qui se retrouvent avec 0 lien sont listes. Avec --queue, ils sont
- * remis dans Supabase comme jobs webtoon pending, mais seulement apres --apply.
+ * Les comics qui se retrouvent avec 0 lien sont listes depuis Turso. Turso ne
+ * contient que les medias deja scrapes/eligibles, alors que Neon contient aussi
+ * les medias jamais scrapes. Avec --queue, ils sont remis dans Supabase comme
+ * jobs webtoon pending, mais seulement apres --apply.
  * Le nouveau worker doit etre deploye avant que ces jobs soient consommes.
  */
 
@@ -60,13 +62,13 @@ if (!neonUrl) fail('NEON_DATABASE_URL manquant');
 
 const tursoUrl = process.env.TURSO_DATABASE_URL;
 const tursoToken = process.env.TURSO_AUTH_TOKEN;
-if (apply && !tursoUrl) fail('TURSO_DATABASE_URL manquant pour --apply');
+if (!tursoUrl) fail('TURSO_DATABASE_URL manquant');
 
 const supabaseUrl = process.env.SUPABASE_DATABASE_URL;
 if (queue && !supabaseUrl) fail('SUPABASE_DATABASE_URL manquant pour --queue');
 
 const neon = postgres(neonUrl, { prepare: false, max: 1 });
-const turso = tursoUrl ? createClient({ url: tursoUrl, authToken: tursoToken }) : null;
+const turso = createClient({ url: tursoUrl, authToken: tursoToken });
 
 async function countComicLinks(): Promise<{ chapters: number; preserved: number }> {
   const [row] = await neon`
@@ -84,7 +86,7 @@ async function countComicLinks(): Promise<{ chapters: number; preserved: number 
 }
 
 async function findZeroLinkComics(): Promise<ComicRow[]> {
-  return await neon`
+  const result = await turso.execute(`
     SELECT m.id, m.title, m.slug
     FROM medias m
     WHERE m.type = 'comic'
@@ -93,10 +95,16 @@ async function findZeroLinkComics(): Promise<ComicRow[]> {
         FROM liens l
         WHERE l.media_id = m.id
           AND l.url LIKE 'http%'
-          AND l.quality IS DISTINCT FROM 'comic'
+          AND COALESCE(l.quality, '') <> 'comic'
       )
     ORDER BY m.title ASC
-  ` as ComicRow[];
+  `);
+
+  return result.rows.map(row => ({
+    id: String(row.id),
+    title: String(row.title),
+    slug: String(row.slug),
+  }));
 }
 
 async function applyNeon(): Promise<void> {
@@ -129,8 +137,6 @@ async function applyNeon(): Promise<void> {
 }
 
 async function applyTurso(): Promise<void> {
-  if (!turso) fail('Client Turso indisponible');
-
   console.log('\nTurso: suppression des liens de chapitres...');
 
   const deleted = await turso.execute(`
@@ -267,7 +273,7 @@ async function main(): Promise<void> {
   console.log(`Liens non-chapitres comics conserves: ${before.preserved}`);
 
   const predictedZero = await findZeroLinkComics();
-  console.log(`Comics avec 0 lien apres suppression: ${predictedZero.length}`);
+  console.log(`Comics avec 0 lien apres suppression (Turso, deja scrapes): ${predictedZero.length}`);
   for (const comic of predictedZero.slice(0, 50)) {
     console.log(`- ${comic.title} (${comic.id})`);
   }
@@ -298,6 +304,6 @@ main()
     process.exitCode = 1;
   })
   .finally(async () => {
-    turso?.close();
+    turso.close();
     await neon.end();
   });
