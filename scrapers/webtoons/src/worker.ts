@@ -130,7 +130,7 @@ async function saveLinkBatch(mediaId: string, links: IngestLink[], depth = 0): P
   }
 }
 
-function toRootLink(result: ScrapeResult, mediaType: string): IngestLink {
+function toRootLink(result: ScrapeResult): IngestLink {
   let playerHost = result.source;
   try { playerHost = new URL(result.rootUrl).hostname; } catch { /* relative url */ }
 
@@ -138,7 +138,9 @@ function toRootLink(result: ScrapeResult, mediaType: string): IngestLink {
     source_site: result.source,
     player_host: playerHost,
     url: result.rootUrl,
-    qualite: mediaType === 'comic' ? 'comic' : 'webtoon',
+    // `comic` est reserve aux anciens liens de chapitres. Une page titre est
+    // toujours un root, y compris pour un comic, donc elle doit rester `webtoon`.
+    qualite: 'webtoon',
     langue: 'EN',
   };
 }
@@ -155,7 +157,7 @@ function toRootLink(result: ScrapeResult, mediaType: string): IngestLink {
  * `liens`, et le compteur `active_links_count` devenait faux. Les chapitres
  * restent disponibles via le site; la DB ne garde que le point d'entree.
  */
-export function collectRootLinks(results: ScrapeResult[], mediaType: string): IngestLink[] {
+export function collectRootLinks(results: ScrapeResult[]): IngestLink[] {
   const links: IngestLink[] = [];
   const seen = new Set<string>();
 
@@ -171,7 +173,7 @@ export function collectRootLinks(results: ScrapeResult[], mediaType: string): In
     if (seen.has(result.rootUrl)) continue;
 
     seen.add(result.rootUrl);
-    links.push(toRootLink(result, mediaType));
+    links.push(toRootLink(result));
   }
 
   return links;
@@ -179,7 +181,7 @@ export function collectRootLinks(results: ScrapeResult[], mediaType: string): In
 
 export async function processMedia(media: MediaTarget): Promise<{ linksSaved: number; sourcesMatched: number }> {
   const { results, sourcesMatched } = await scrapeMedia(media);
-  const links = collectRootLinks(results, media.type);
+  const links = collectRootLinks(results);
   let linksSaved = 0;
 
   for (const batch of chunk(links, INGEST_BATCH_SIZE)) {
