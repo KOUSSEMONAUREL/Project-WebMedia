@@ -265,6 +265,7 @@ cd test && docker-compose up
 ## TODO
 
 - **Catalogue auto-update** : apres admin CRUD (ecrit dans Turso), declencher export-catalogue.ts vers B2. Build frontend download depuis B2 au lieu de git. Voir ARCHITECTURE.md section 7 pour le pipeline scraping.
+- **Complement YouTube/Dailymotion** : pour les series absentes du catalogue, un upload tiers peut couvrir 89-99 % de la duree officielle. Exemples verifies : `Tempest of Vengeance` 8510 s / 8572 s (Dailymotion `xb0phgu`), `The Billionaire in the Doghouse` 3516 s / 3614 s (Dailymotion `xbqd9fm`, YouTube `O7vtSvw5Aek` 3235 s). Verification manuelle uniquement : uploads tiers precaires, pas une source catalogue.
 
 ---
 
