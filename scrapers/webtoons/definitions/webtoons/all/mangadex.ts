@@ -5,6 +5,7 @@ const API_URL = 'https://api.mangadex.org';
 const CDN_URL = 'https://uploads.mangadex.org';
 const MANGA_LIMIT = 20;
 const LATEST_CHAPTER_LIMIT = 100;
+const API_USER_AGENT = 'Tachiyomi Dalvik/2.1.0 (Linux; U; Android 13; Pixel 7 Build/TQ3A.230805.001)';
 
 function isUuid(text: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(text);
@@ -87,6 +88,8 @@ interface ChapterAttributesDto {
   translatedLanguage?: string;
   pages: number;
   publishAt: string;
+  updatedAt?: string;
+  readableAt?: string;
   externalUrl?: string;
   isUnavailable?: boolean;
 }
@@ -140,6 +143,10 @@ export class MangadexScraper extends BaseScraper {
 
   private dexLang = 'en';
 
+  private apiGet(pathOrUrl: string) {
+    return this.get(pathOrUrl, { headers: { 'User-Agent': API_USER_AGENT } });
+  }
+
   async getPopular(page: number): Promise<SearchResult> {
     const url = new URL(`${API_URL}/manga`);
     url.searchParams.set('order[followedCount]', 'desc');
@@ -153,7 +160,7 @@ export class MangadexScraper extends BaseScraper {
     url.searchParams.set('contentRating[]', 'erotica');
     url.searchParams.set('contentRating[]', 'pornographic');
 
-    const response = await this.get(url.toString());
+    const response = await this.apiGet(url.toString());
     return this.parseMangaListResponse(response.data);
   }
 
@@ -170,14 +177,14 @@ export class MangadexScraper extends BaseScraper {
       url.searchParams.set('contentRating[]', 'suggestive');
       url.searchParams.set('contentRating[]', 'erotica');
       url.searchParams.set('contentRating[]', 'pornographic');
-      const response = await this.get(url.toString());
+      const response = await this.apiGet(url.toString());
       return this.parseMangaListResponse(response.data);
     }
 
     if (query.startsWith('ch:')) {
       const chapterId = query.slice(3);
       const chapterUrl = `${API_URL}/chapter/${chapterId}`;
-      const chapterResp = await this.get(chapterUrl);
+      const chapterResp = await this.apiGet(chapterUrl);
       const chapterDto = chapterResp.data as ResponseDto<ChapterDataDto>;
       const mangaRel = chapterDto.data?.relationships.find(r => r.type === 'manga');
       if (!mangaRel) throw new Error('Unable to find manga from chapter');
@@ -195,7 +202,7 @@ export class MangadexScraper extends BaseScraper {
       url.searchParams.set('contentRating[]', 'suggestive');
       url.searchParams.set('contentRating[]', 'erotica');
       url.searchParams.set('contentRating[]', 'pornographic');
-      const response = await this.get(url.toString());
+      const response = await this.apiGet(url.toString());
       return this.parseMangaListResponse(response.data);
     }
 
@@ -210,7 +217,7 @@ export class MangadexScraper extends BaseScraper {
       url.searchParams.set('contentRating[]', 'suggestive');
       url.searchParams.set('contentRating[]', 'erotica');
       url.searchParams.set('contentRating[]', 'pornographic');
-      const response = await this.get(url.toString());
+      const response = await this.apiGet(url.toString());
       return this.parseMangaListResponse(response.data);
     }
 
@@ -228,7 +235,7 @@ export class MangadexScraper extends BaseScraper {
       url.searchParams.set('contentRating[]', 'erotica');
       url.searchParams.set('contentRating[]', 'pornographic');
       url.searchParams.set('includeFuturePublishAt', '0');
-      const response = await this.get(url.toString());
+      const response = await this.apiGet(url.toString());
       return this.parseLatestUpdatesResponse(response.data);
     }
 
@@ -247,13 +254,13 @@ export class MangadexScraper extends BaseScraper {
     url.searchParams.set('contentRating[]', 'erotica');
     url.searchParams.set('contentRating[]', 'pornographic');
 
-    const response = await this.get(url.toString());
+    const response = await this.apiGet(url.toString());
     return this.parseMangaListResponse(response.data);
   }
 
   private async getMangaListFromCustomList(listId: string, page: number): Promise<SearchResult> {
     const listUrl = `${API_URL}/list/${listId}`;
-    const listResp = await this.get(listUrl);
+    const listResp = await this.apiGet(listUrl);
     const listDto = listResp.data as ResponseDto<{ relationships: EntityDto[] }>;
     const mangaRels = (listDto.data?.relationships || []).filter(r => r.type === 'manga');
     if (mangaRels.length < 1) throw new Error('No series in list');
@@ -271,7 +278,7 @@ export class MangadexScraper extends BaseScraper {
     url.searchParams.set('contentRating[]', 'erotica');
     url.searchParams.set('contentRating[]', 'pornographic');
 
-    const response = await this.get(url.toString());
+    const response = await this.apiGet(url.toString());
     const mangas = (await this.parseMangaListResponse(response.data)).mangas;
     const hasNextPage = mangaRels.length / MANGA_LIMIT - (page - 1) > 1 && ids.length === MANGA_LIMIT;
 
@@ -305,7 +312,7 @@ export class MangadexScraper extends BaseScraper {
     mangaUrl.searchParams.set('contentRating[]', 'erotica');
     mangaUrl.searchParams.set('contentRating[]', 'pornographic');
 
-    const mangaResp = await this.get(mangaUrl.toString());
+    const mangaResp = await this.apiGet(mangaUrl.toString());
     const mangaListDto = mangaResp.data as MangaListDto;
     const mangaMap = new Map(mangaListDto.data.map(m => [m.id, m]));
     const firstVolumeCovers = await this.fetchFirstVolumeCovers(mangaListDto.data);
@@ -324,7 +331,7 @@ export class MangadexScraper extends BaseScraper {
     const title = titleMap[this.dexLang] || Object.values(titleMap)[0] || '';
 
     const manga: Manga = {
-      url: `/manga/${mangaDataDto.id}`,
+      url: `/title/${mangaDataDto.id}`,
       title,
       thumbnailUrl: fileName ? `${CDN_URL}/covers/${mangaDataDto.id}/${fileName}` : '',
       lang: this.dexLang,
@@ -355,7 +362,7 @@ export class MangadexScraper extends BaseScraper {
       url.searchParams.set('contentRating[]', 'erotica');
       url.searchParams.set('contentRating[]', 'pornographic');
 
-      const response = await this.get(url.toString());
+      const response = await this.apiGet(url.toString());
       const data = response.data as ChapterListDto;
       chapters.push(...data.data);
       hasNextPage = data.limit + data.offset < data.total;
@@ -363,7 +370,11 @@ export class MangadexScraper extends BaseScraper {
     }
 
     return chapters
-      .filter(c => !(c.attributes?.externalUrl && c.attributes?.pages === 0))
+      .filter(c => {
+        const attr = c.attributes;
+        if (!attr?.externalUrl) return true;
+        return attr.pages !== 0 && !(attr.pages === 1 && attr.updatedAt !== attr.readableAt);
+      })
       .map(c => this.createChapter(c));
   }
 
@@ -398,7 +409,7 @@ export class MangadexScraper extends BaseScraper {
   async getPageList(chapterUrl: string): Promise<Page[]> {
     const chapterId = chapterUrl.split('/').pop()!;
     const atHomeUrl = `${API_URL}/at-home/server/${chapterId}`;
-    const response = await this.get(atHomeUrl);
+    const response = await this.apiGet(atHomeUrl);
     const atHomeDto = response.data as AtHomeDto;
     const host = atHomeDto.baseUrl;
     const hash = atHomeDto.chapter.hash;
@@ -421,7 +432,7 @@ export class MangadexScraper extends BaseScraper {
     mangaIds.forEach(id => coverUrl.searchParams.set('manga[]', id));
 
     try {
-      const response = await this.get(coverUrl.toString());
+      const response = await this.apiGet(coverUrl.toString());
       const result = response.data as CoverArtListDto;
       const map = new Map<string, string>();
       for (const cover of result.data) {
