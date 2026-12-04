@@ -13,8 +13,10 @@ interface SearchPagination {
 
 interface MangaDto {
   id: string;
-  slug: string;
-  name: string;
+  // Upstream made slug/name nullable: incomplete catalogue rows are dropped
+  // instead of producing `/title-detail/undefined`.
+  slug?: string | null;
+  name?: string | null;
   image?: ImageDto | null;
 }
 
@@ -129,7 +131,7 @@ function trimFloat(value: number): string {
 
 export class MangaBallScraper extends BaseScraper {
   readonly name = 'MangaBall';
-  readonly baseUrl = 'https://mangaball.com';
+  readonly baseUrl = 'https://mangaball.net';
   readonly lang = 'all';
 
   async getPopular(page = 1): Promise<SearchResult> {
@@ -171,7 +173,9 @@ export class MangaBallScraper extends BaseScraper {
     });
     const body = response.data as SearchResponse;
     return {
-      mangas: (body.data ?? []).map((dto) => this.toManga(dto)),
+      mangas: (body.data ?? [])
+        .filter((dto): dto is MangaDto & { slug: string; name: string } => Boolean(dto.slug && dto.name))
+        .map((dto) => this.toManga(dto)),
       hasNextPage: (body.pagination?.page ?? page) < (body.pagination?.total_pages ?? page),
     };
   }
@@ -220,7 +224,7 @@ export class MangaBallScraper extends BaseScraper {
     return pages.map((imageUrl, index) => ({ imageUrl, index }));
   }
 
-  private toManga(dto: MangaDto): Manga {
+  private toManga(dto: MangaDto & { slug: string; name: string }): Manga {
     return {
       title: dto.name,
       url: `/title-detail/${dto.slug}`,
