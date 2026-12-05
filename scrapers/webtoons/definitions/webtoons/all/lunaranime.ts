@@ -2,15 +2,15 @@
  * Transcompilation of keiyoushi `all/lunaranime` (Lunar Manga).
  *
  * Catalogue/search/detail/chapters use the open JSON API at
- * `https://api.lunarx.to/api/manga`. The reader itself encrypts pages with
+ * `https://api.lunarx.cz/api/manga`. The reader itself encrypts pages with
  * Turnstile + DPoP + AES (upstream `LunarSerenity.kt`/`LunarDecryptor.kt`), so
- * `getPageList` deliberately returns an empty list: the ingestion pipeline only
- * consumes `rootUrl` and never fetches page images.
+ * `getPageList` is unsupported: the ingestion pipeline only consumes `rootUrl`
+ * and never fetches page images.
  */
 import { BaseScraper } from '../../../engine/base';
 import type { Chapter, Manga, MangaStatus, Page, SearchResult } from '../../../engine/types';
 
-const API_URL = 'https://api.lunarx.to';
+const API_URL = 'https://api.lunarx.cz';
 
 interface LunarMangaDto {
   slug: string;
@@ -123,7 +123,7 @@ function chapterName(item: LunarChapterDto, locked = false): string {
 
 export class LunaranimeScraper extends BaseScraper {
   readonly name = 'Lunar Manga';
-  readonly baseUrl = 'https://lunarx.to';
+  readonly baseUrl = 'https://lunarx.cz';
   readonly lang = 'all';
 
   private async api<T>(path: string): Promise<T> {
@@ -188,10 +188,8 @@ export class LunaranimeScraper extends BaseScraper {
       }));
   }
 
-  async getPageList(_chapterUrl: string): Promise<Page[]> {
-    // Chapter images need Turnstile + DPoP + AES (LunarSerenity/LunarDecryptor).
-    // The pipeline stores one series URL per source and never reads page images.
-    return [];
+  async getPageList(): Promise<Page[]> {
+    throw new Error('Lunar Manga: getPageList() not implemented (reader requires Turnstile + DPoP + AES)');
   }
 }
 
