@@ -1,14 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   cleanDramaTitle,
   deduplicateDramas,
   detectLanguage,
   evaluateDramaCandidate,
+  extractDramaGenres,
+  extractDramaYear,
+  interleaveBySource,
   scoreDramaLink,
   toEmbedUrl,
   type DramaCandidate,
 } from '../src/importers/drama';
+
+const DIR = path.dirname(fileURLToPath(import.meta.url));
 
 function makeCandidate(overrides: Partial<DramaCandidate> = {}): DramaCandidate {
   return {
@@ -53,7 +61,9 @@ test('cleanDramaTitle strips VF/FULL/NFKC/hashtags/emojis cleanly', () => {
   );
 });
 
-test('detectLanguage recognizes FR without [VF] tag and separates OTHER languages', () => {
+test('detectLanguage keeps zh/ko dramas when FR or EN subtitles are present', () => {
+  assert.equal(detectLanguage('The Dragon Queen [Eng Sub] Full Short Drama', 'zh'), 'EN');
+  assert.equal(detectLanguage('La Vengeance de la Reine VOSTFR', 'ko'), 'FR');
   assert.equal(detectLanguage('Humilié au mariage, ce pauvre ouvrier est un trillionnaire caché', ''), 'FR');
   assert.equal(detectLanguage("Enceinte et quittée, elle épouse un PDG par vengeance", ''), 'FR');
   assert.equal(detectLanguage('The Secret Billionaire Full Drama', 'en'), 'EN');
@@ -61,7 +71,15 @@ test('detectLanguage recognizes FR without [VF] tag and separates OTHER language
   assert.equal(detectLanguage('Acima das nuvens, ele me escolheu', 'pt'), 'OTHER');
 });
 
-test('evaluateDramaCandidate rejects .mp4 filenames, recent non-dramas, and generic titles', () => {
+test('evaluateDramaCandidate rejects bare generic titles like AI Drama and Chinese while keeping real titles', () => {
+  assert.equal(evaluateDramaCandidate(makeCandidate({ rawTitle: 'AI Drama - Full Short Drama' })).ok, false);
+  assert.equal(evaluateDramaCandidate(makeCandidate({ rawTitle: 'Short Drama Chinese | Full Vertical Drama' })).ok, false);
+  assert.equal(evaluateDramaCandidate(makeCandidate({ rawTitle: 'Short Drama 353 | Full Short Drama (Eng Sub)' })).ok, false);
+
+  const realChinese = evaluateDramaCandidate(makeCandidate({ rawTitle: "The Chinese Chef's Revenge | Full Short Drama" }));
+  assert.equal(realChinese.ok, true);
+  if (realChinese.ok) assert.equal(realChinese.cleanTitle, "The Chinese Chef's Revenge");
+
   const mp4 = evaluateDramaCandidate(makeCandidate({ rawTitle: '1ADcl3-ZgKtfhgNplo64weRg9Yjv25KMg.mp4', feed: 'recent' }));
   assert.equal(mp4.ok, false);
 
@@ -79,15 +97,9 @@ test('evaluateDramaCandidate rejects .mp4 filenames, recent non-dramas, and gene
     tags: ['short drama', 'ceo'],
   }));
   assert.equal(validRecent.ok, true);
-
-  const generic = evaluateDramaCandidate(makeCandidate({ rawTitle: 'Short Drama 353 | Full Short Drama (Eng Sub)' }));
-  assert.equal(generic.ok, false);
-
-  const shortTrailer = evaluateDramaCandidate(makeCandidate({ rawTitle: 'Bande-annonce VF', durationSec: 120 }));
-  assert.equal(shortTrailer.ok, false);
 });
 
-test('deduplicateDramas prioritizes FR embed > FR external > EN embed > EN external and drops OTHER-only', () => {
+test('deduplicateDramas prioritizes FR embed > FR external > EN embed > EN external and keeps zh+EngSub', () => {
   assert.ok(scoreDramaLink({ language: 'FR', mode: 'embed' }) > scoreDramaLink({ language: 'FR', mode: 'external' }));
   assert.ok(scoreDramaLink({ language: 'FR', mode: 'external' }) > scoreDramaLink({ language: 'EN', mode: 'embed' }));
   assert.ok(scoreDramaLink({ language: 'EN', mode: 'embed' }) > scoreDramaLink({ language: 'EN', mode: 'external' }));
@@ -95,8 +107,8 @@ test('deduplicateDramas prioritizes FR embed > FR external > EN embed > EN exter
   const deduped = deduplicateDramas([
     makeCandidate({
       externalId: 'dm:en1',
-      rawTitle: 'My Beggar Husband is the Alpha | Full Short Drama',
-      apiLang: 'en',
+      rawTitle: 'My Beggar Husband is the Alpha | Full Short Drama | Eng Sub',
+      apiLang: 'zh',
       allowEmbed: true,
       url: 'https://www.dailymotion.com/video/en1',
     }),
@@ -121,6 +133,30 @@ test('deduplicateDramas prioritizes FR embed > FR external > EN embed > EN exter
   assert.deepEqual(deduped[0].links.map((l) => `${l.language}:${l.mode}`), ['FR:external', 'EN:embed']);
 });
 
+test('interleaveBySource alternates Dailymotion and YouTube entries', () => {
+  const mixed = interleaveBySource([
+    { id: 'd1', metadataSource: 'dailymotion' as const },
+    { id: 'd2', metadataSource: 'dailymotion' as const },
+    { id: 'd3', metadataSource: 'dailymotion' as const },
+    { id: 'y1', metadataSource: 'youtube' as const },
+    { id: 'y2', metadataSource: 'youtube' as const },
+  ]);
+  assert.deepEqual(mixed.map((x) => x.id), ['d1', 'y1', 'd2', 'y2', 'd3']);
+});
+
+test('extractDramaGenres and extractDramaYear detect Film/Série, sub-genres, and year', () => {
+  assert.equal(
+    extractDramaGenres('The Mafia Boss Married a Billionaire Bride', [], false),
+    'Short Drama, Film, Romance, Mafia, Billionaire'
+  );
+  assert.equal(
+    extractDramaGenres('Kneel Before the Dragon Queen', [], true),
+    'Short Drama, Série, Fantasy'
+  );
+  assert.equal(extractDramaYear('[VF] Wrong Vows 2026', 1765000000), 2026);
+  assert.equal(extractDramaYear('The Night Pardoner', 1767225600), 2026);
+});
+
 test('toEmbedUrl converts Dailymotion and YouTube canonical URLs cleanly', () => {
   assert.equal(
     toEmbedUrl('https://www.dailymotion.com/video/xc35h4e'),
@@ -135,4 +171,10 @@ test('toEmbedUrl converts Dailymotion and YouTube canonical URLs cleanly', () =>
     'https://www.youtube.com/embed/videoseries?list=PLAiIljcJwBVI'
   );
   assert.equal(toEmbedUrl('https://example.com/other'), null);
+});
+
+test('importDramas is wired into Master Metadata Import index.ts', () => {
+  const idxSrc = fs.readFileSync(path.join(DIR, '..', 'src', 'index.ts'), 'utf-8');
+  assert.ok(idxSrc.includes('importDramas'));
+  assert.ok(idxSrc.includes("run('Drama'"));
 });

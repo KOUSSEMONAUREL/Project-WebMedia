@@ -32,6 +32,7 @@ async function startApp() {
     const { importTrendingGames } = await import('./importers/igdb.js');
     const { importRoyalRoad } = await import('./importers/royalroad.js');
     const { importTrendingManga } = await import('./importers/mangadex.js');
+    const { importDramas } = await import('./importers/drama.js');
     const { syncNeonToTurso } = await import('./sync-turso.js');
     const dotenv = await import('dotenv');
 
@@ -90,6 +91,7 @@ async function startApp() {
       if (twitchId && twitchSecret) await run('IGDB', () => importTrendingGames(twitchId, twitchSecret, databaseUrl, internalApiUrl, internalApiKey, LIMIT_OTHER));
       if (cvKey) await run('Comics (ComicVine)', () => importComics(cvKey, databaseUrl, internalApiUrl, internalApiKey, LIMIT_OTHER));
       await run('MangaDex', () => importTrendingManga(databaseUrl, '', LIMIT_OTHER));
+      await run('Drama', () => importDramas(databaseUrl, LIMIT_OTHER));
       if (royalRoadEnabled) {
         await run('RoyalRoad', () => importRoyalRoad(databaseUrl, LIMIT_OTHER));
       } else {

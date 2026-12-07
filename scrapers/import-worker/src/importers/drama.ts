@@ -1,11 +1,38 @@
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { createDbClient } from '../db/client.js';
-import { episodes, liens, medias } from '../db/neon/schema.js';
+import { episodes, importOffsets, liens, medias } from '../db/neon/schema.js';
 import { notifyBrainBatch } from '../utils/batch-import.js';
 import { createLog } from '../utils/log.js';
 
 const MIN_DURATION_SEC = 1200; // 20 min
 const MAX_DURATION_SEC = 12600; // 3h30
+const DM_CURSOR_KEY = 'drama_dm_cursor';
+const YT_CURSOR_KEY = 'drama_yt_cursor';
+const DM_MAX_PAGES = 10;
+
+const DM_DISCOVERY_QUERIES = [
+  'short drama full',
+  'short drama vf',
+  'short drama vostfr',
+  'vertical drama full',
+  'full drama eng sub',
+  'ceo short drama full',
+  'billionaire short drama full',
+  'mafia short drama full',
+  'reborn short drama full',
+  'alpha short drama full',
+];
+
+const YT_DISCOVERY_QUERIES = [
+  'short drama full movie eng sub',
+  'short drama vf complet',
+  'vertical drama full movie',
+  'billionaire short drama full movie',
+  'ceo short drama full movie eng sub',
+  'mafia short drama full movie',
+  'short drama vostfr complet',
+  'reborn short drama full movie',
+];
 
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 const YT_HEADERS = {
@@ -30,6 +57,7 @@ export interface DramaCandidate {
   description?: string;
   tags?: string[];
   firstVideoTitle?: string;
+  createdTimeSec?: number;
   durationSec: number;
   apiLang: string;
   allowEmbed: boolean;
@@ -66,6 +94,8 @@ export interface DeduplicatedDrama {
   externalId: string;
   metadataSource: 'dailymotion' | 'youtube';
   synopsis: string;
+  genres: string;
+  year?: number;
   durationSec: number;
   primaryLanguage: 'FR' | 'EN';
   languages: ('FR' | 'EN')[];
@@ -78,11 +108,11 @@ export interface DeduplicatedDrama {
 const FORMAT_BLACKLIST_RE = /\b(trailer|teaser|bande[\s-]?annonce|recap|explained|review|reaction|podcast|interview|gameplay|walkthrough|let'?s\s+play|soundtrack|official\s+mv|ost|behind\s+the\s+scenes)\b/i;
 const STANDALONE_EP_RE = /\b(?:ep(?:isode)?|part|pt)\s*\.?\s*0?1\b/i;
 const FULL_MARKER_RE = /\b(full|complete|all\s+episodes|complet|int[eé]gral)\b/i;
-const GENERIC_TITLE_RE = /^(?:(?:short|full|vertical|unknown|mini|chinese|korean|new|best|hot)\s+)*(?:drama|series|movie|film|episode|episodes)\s*\d*$/i;
+const GENERIC_TITLE_RE = /^(?:(?:short|full|vertical|unknown|mini|ai|chinese|korean|japanese|english|french|hindi|spanish|new|best|hot)\s+)*(?:drama|series|movie|film|episode|episodes|chinese|korean|japanese|english|french|hindi|spanish)\s*\d*$/i;
 const RECENT_DRAMA_SIGNAL_RE = /\b(short\s*drama|vertical\s*drama|mini\s*drama|full\s*drama|full\s*episodes?|complete\s*episodes?|dramabox|reelshort|dramawave|ceo|billionaire|trillionaire|mafia|heiress|alpha|reborn|pdg|milliardaire|trillionnaire|vf|vostfr|eng\s*sub|eng\s*dub)\b/i;
 const PLAYLIST_SHORT_DRAMA_SIGNAL_RE = /\b(short\s*drama|vertical\s*drama|mini\s*drama|reelshort|dramabox|dramawave|billionaire|ceo|heiress|alpha|mafia)\b/i;
 const FILENAME_RE = /\.(?:mp4|mkv|avi|mov|webm)$/i;
-const SUBTITLES_RE = /\b(eng\s*sub|english\s*sub(?:titled)?|vostfr|stfr|sub(?:titles)?)\b/i;
+const SUBTITLES_RE = /\b(eng\s*sub|english\s*sub(?:titled)?|sub\s*eng|vostfr|stfr|french\s*sub|sous[\s-]?titres?\s*fr|sub(?:titles)?)\b/i;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
@@ -157,7 +187,6 @@ export function cleanDramaTitle(rawTitle: string): string {
     .replace(/^[\s\-–—_:|,/\\!！.…]+|[\s\-–—_:|,/\\.…]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
-  // Second pass for trailing marker exposed after earlier stripping (e.g. "... short drama full")
   t = t.replace(/(?:\s+|[-–—]\s*)\b(?:full|complete|complet|int[eé]gral|new|series|hd)\b$/gi, '');
 
   return t
@@ -185,23 +214,55 @@ export function toSlug(title: string): string {
     .slice(0, 450);
 }
 
-export function detectLanguage(rawTitle: string, apiLang = ''): 'FR' | 'EN' | 'OTHER' {
-  const s = String(rawTitle || '').normalize('NFKC');
+/**
+ * Priorise les sous-titres / doublages FR et EN dans le titre ou les tags avant
+ * la langue audio de l'API (ex. un drama audio zh/ko sous-titré Eng Sub reste EN).
+ */
+export function detectLanguage(rawTitle: string, apiLang = '', tags: string[] = []): 'FR' | 'EN' | 'OTHER' {
+  const combined = `${String(rawTitle || '')} ${Array.isArray(tags) ? tags.join(' ') : ''}`.normalize('NFKC');
   const lang = String(apiLang || '').toLowerCase();
 
   if (
-    lang === 'fr' ||
-    /\b(vf|vostfr|fran[cç]ais|french|mariage|enceinte|quitt[eé]e?|[eé]pouse|pdg|milliardaire|trillionnaire|vengeance|seconde\s+chance|belle-m[eè]re|fermi[eè]re|mendiant|sir[eè]ne|s[oœ]ur|humili[eé]|pauvre|ouvrier|cach[eé])\b/i.test(s)
+    /\b(vf|vostfr|stfr|french\s*sub|sous[\s-]?titres?\s*fr|fran[cç]ais|french|mariage|enceinte|quitt[eé]e?|[eé]pouse|pdg|milliardaire|trillionnaire|vengeance|seconde\s+chance|belle-m[eè]re|fermi[eè]re|mendiant|sir[eè]ne|s[oœ]ur|humili[eé]|pauvre|ouvrier|cach[eé])\b/i.test(combined)
   ) {
     return 'FR';
   }
-  if (lang && lang !== 'en') {
-    return 'OTHER';
+  if (/\b(eng\s*sub|english\s*sub(?:titled)?|sub\s*eng|eng\s*dub|english\s*dub)\b/i.test(combined)) {
+    return 'EN';
   }
-  if (/\b(espa[nñ]ol|sub\s*esp|latino|portugu[eê]s|dublado|bilion[aá]rio|abuelo|enfermeiro|melora\s+drama)\b/i.test(s)) {
+  if (lang === 'fr') return 'FR';
+  if (lang === 'en') return 'EN';
+  if (lang) return 'OTHER';
+  if (/\b(espa[nñ]ol|sub\s*esp|latino|portugu[eê]s|dublado|bilion[aá]rio|abuelo|enfermeiro|melora\s+drama)\b/i.test(combined)) {
     return 'OTHER';
   }
   return 'EN';
+}
+
+export function extractDramaGenres(rawTitle: string, tags: string[] = [], isMultiEpisodePlaylist = false): string {
+  const text = `${rawTitle} ${tags.join(' ')}`;
+  const genres = ['Short Drama', isMultiEpisodePlaylist ? 'Série' : 'Film'];
+  const subGenres: Array<[string, RegExp]> = [
+    ['Romance', /\b(romance|love|bride|wife|husband|married|marriage|kiss)\b/i],
+    ['Mafia', /\b(mafia|don|godfather|underworld|gang|cartel)\b/i],
+    ['Billionaire', /\b(billionaire|trillionaire|ceo|boss|heiress|rich|milliardaire|trillionnaire|pdg)\b/i],
+    ['Revenge', /\b(revenge|betrayed|betrayal|vengeance|divorce|divorced|cheat)\b/i],
+    ['Fantasy', /\b(alpha|lycan|werewolf|dragon|witch|magic|reborn|transmigrated|cursed|elf|snake|princess|dynasty)\b/i],
+    ['Esports', /\b(esports?|gaming|gamer)\b/i],
+  ];
+  for (const [label, re] of subGenres) {
+    if (re.test(text)) genres.push(label);
+  }
+  return genres.join(', ');
+}
+
+export function extractDramaYear(rawTitle: string, createdTimeSec?: number): number | undefined {
+  const m = String(rawTitle || '').match(/\b(202[0-9])\b/);
+  if (m) return parseInt(m[1], 10);
+  if (createdTimeSec && createdTimeSec > 0) {
+    return new Date(createdTimeSec * 1000).getUTCFullYear();
+  }
+  return undefined;
 }
 
 function isRandomHashOrFilename(rawTitle: string, cleanTitle: string): boolean {
@@ -303,25 +364,50 @@ export function toEmbedUrl(url: string): string | null {
   return null;
 }
 
-async function fetchDailymotionVideos(): Promise<DramaCandidate[]> {
-  const specs: Array<{ q: string; sort: 'relevance' | 'recent'; feed: 'relevance' | 'recent' }> = [
-    { q: 'short drama full', sort: 'relevance', feed: 'relevance' },
-    { q: 'short drama vf', sort: 'relevance', feed: 'relevance' },
-    { q: 'vertical drama full', sort: 'relevance', feed: 'relevance' },
-    { q: 'full drama eng sub', sort: 'relevance', feed: 'relevance' },
-    { q: 'short drama vostfr', sort: 'relevance', feed: 'relevance' },
-    { q: 'short drama full', sort: 'recent', feed: 'recent' },
-    { q: 'short drama vf', sort: 'recent', feed: 'recent' },
-    { q: 'vertical drama full', sort: 'recent', feed: 'recent' },
+export function interleaveBySource<T extends { metadataSource: 'dailymotion' | 'youtube' }>(items: T[]): T[] {
+  const dm = items.filter((i) => i.metadataSource === 'dailymotion');
+  const yt = items.filter((i) => i.metadataSource === 'youtube');
+  const out: T[] = [];
+  const max = Math.max(dm.length, yt.length);
+  for (let i = 0; i < max; i++) {
+    if (i < dm.length) out.push(dm[i]);
+    if (i < yt.length) out.push(yt[i]);
+  }
+  return out;
+}
+
+async function fetchDailymotionVideos(dmCursor: number): Promise<DramaCandidate[]> {
+  const totalSlots = DM_DISCOVERY_QUERIES.length * DM_MAX_PAGES;
+  const slot1 = dmCursor % totalSlots;
+  const slot2 = (dmCursor + 1) % totalSlots;
+
+  const specs: Array<{ q: string; page: number; sort: 'relevance' | 'recent'; feed: 'relevance' | 'recent' }> = [
+    { q: 'short drama full', page: 1, sort: 'recent', feed: 'recent' },
+    { q: 'short drama vf', page: 1, sort: 'recent', feed: 'recent' },
+    { q: 'vertical drama full', page: 1, sort: 'recent', feed: 'recent' },
+    {
+      q: DM_DISCOVERY_QUERIES[Math.floor(slot1 / DM_MAX_PAGES)],
+      page: (slot1 % DM_MAX_PAGES) + 1,
+      sort: 'relevance',
+      feed: 'relevance',
+    },
+    {
+      q: DM_DISCOVERY_QUERIES[Math.floor(slot2 / DM_MAX_PAGES)],
+      page: (slot2 % DM_MAX_PAGES) + 1,
+      sort: 'relevance',
+      feed: 'relevance',
+    },
   ];
+
   const byId = new Map<string, DramaCandidate>();
 
-  for (const { q, sort, feed } of specs) {
+  for (const { q, page, sort, feed } of specs) {
     const params = new URLSearchParams({
       search: q,
       sort,
+      page: String(page),
       limit: '40',
-      fields: 'id,title,description,tags,duration,language,allow_embed,thumbnail_720_url,owner,owner.username',
+      fields: 'id,title,description,tags,duration,language,allow_embed,thumbnail_720_url,owner,owner.username,created_time',
     });
     try {
       const data = await fetchJson(`https://api.dailymotion.com/videos?${params}`);
@@ -334,6 +420,7 @@ async function fetchDailymotionVideos(): Promise<DramaCandidate[]> {
           rawTitle: v.title || '',
           description: v.description || '',
           tags: Array.isArray(v.tags) ? v.tags : [],
+          createdTimeSec: typeof v.created_time === 'number' ? v.created_time : undefined,
           durationSec: v.duration || 0,
           apiLang: v.language || '',
           allowEmbed: Boolean(v.allow_embed),
@@ -348,7 +435,7 @@ async function fetchDailymotionVideos(): Promise<DramaCandidate[]> {
         });
       }
     } catch (err: any) {
-      console.warn(`Dailymotion query failed (${q}, ${sort}): ${err?.message || err}`);
+      console.warn(`Dailymotion query failed (${q}, p=${page}, ${sort}): ${err?.message || err}`);
     }
     await sleep(180);
   }
@@ -357,7 +444,7 @@ async function fetchDailymotionVideos(): Promise<DramaCandidate[]> {
 
 async function fetchDailymotionPlaylists(owners: Array<{ ownerId: string; channel: string }>): Promise<DramaCandidate[]> {
   const items: DramaCandidate[] = [];
-  for (const { ownerId, channel } of owners.slice(0, 8)) {
+  for (const { ownerId, channel } of owners.slice(0, 6)) {
     try {
       const pls = await fetchJson(
         `https://api.dailymotion.com/user/${encodeURIComponent(ownerId)}/playlists?limit=10&fields=id,name,videos_total`
@@ -366,7 +453,7 @@ async function fetchDailymotionPlaylists(owners: Array<{ ownerId: string; channe
         if (!p?.id || !p.videos_total || p.videos_total < 1) continue;
         try {
           const vidsRes = await fetchJson(
-            `https://api.dailymotion.com/playlist/${encodeURIComponent(p.id)}/videos?limit=50&fields=id,title,duration,language,allow_embed,thumbnail_720_url`
+            `https://api.dailymotion.com/playlist/${encodeURIComponent(p.id)}/videos?limit=50&fields=id,title,duration,language,allow_embed,thumbnail_720_url,created_time`
           );
           const vids: any[] = vidsRes.list || [];
           if (vids.length === 0) continue;
@@ -380,6 +467,7 @@ async function fetchDailymotionPlaylists(owners: Array<{ ownerId: string; channe
             externalId: `dmp:${p.id}`,
             rawTitle: p.name || first.title || '',
             firstVideoTitle: first.title || '',
+            createdTimeSec: typeof first.created_time === 'number' ? first.created_time : undefined,
             durationSec: totalDur,
             apiLang: first.language || '',
             allowEmbed: allEmbed,
@@ -401,7 +489,7 @@ async function fetchDailymotionPlaylists(owners: Array<{ ownerId: string; channe
             })),
           });
         } catch {
-          // Ignore individual playlist failures
+          // Ignore individual playlist errors
         }
         await sleep(150);
       }
@@ -435,13 +523,15 @@ async function mapConcurrent<T, R>(items: T[], limit: number, fn: (item: T) => P
   return results;
 }
 
-async function fetchYouTubeVideos(): Promise<DramaCandidate[]> {
+async function fetchYouTubeVideos(ytCursor: number): Promise<DramaCandidate[]> {
+  const q1 = YT_DISCOVERY_QUERIES[ytCursor % YT_DISCOVERY_QUERIES.length];
+  const q2 = YT_DISCOVERY_QUERIES[(ytCursor + 1) % YT_DISCOVERY_QUERIES.length];
+
   const specs: Array<{ q: string; sp: string; feed: 'relevance' | 'recent' }> = [
-    { q: 'short drama full movie eng sub', sp: '', feed: 'relevance' },
-    { q: 'short drama vf complet', sp: '', feed: 'relevance' },
-    { q: 'vertical drama full movie', sp: '', feed: 'relevance' },
     { q: 'short drama full movie eng sub', sp: 'CAI%253D', feed: 'recent' },
     { q: 'short drama vf complet', sp: 'CAI%253D', feed: 'recent' },
+    { q: q1, sp: '', feed: 'relevance' },
+    { q: q2, sp: '', feed: 'relevance' },
   ];
   const byId = new Map<string, DramaCandidate>();
 
@@ -611,7 +701,7 @@ export function deduplicateDramas(candidates: DramaCandidate[]): DeduplicatedDra
     const evalRes = evaluateDramaCandidate(item);
     if (!evalRes.ok) continue;
 
-    const language = detectLanguage(item.rawTitle, item.apiLang);
+    const language = detectLanguage(item.rawTitle, item.apiLang, item.tags);
     if (language === 'OTHER') continue;
 
     const cleanTitle = evalRes.cleanTitle;
@@ -620,6 +710,7 @@ export function deduplicateDramas(candidates: DramaCandidate[]): DeduplicatedDra
 
     const sourceSite: 'dailymotion' | 'youtube' = item.source.startsWith('youtube') ? 'youtube' : 'dailymotion';
     const playerHost = sourceSite === 'youtube' ? 'youtube.com' : 'dailymotion.com';
+    const hasSubtitles = SUBTITLES_RE.test(`${item.rawTitle} ${(item.tags || []).join(' ')}`);
     const linkEntry: DramaLinkInput = {
       source: item.source,
       sourceSite,
@@ -629,7 +720,7 @@ export function deduplicateDramas(candidates: DramaCandidate[]): DeduplicatedDra
       embedUrl: item.embedUrl,
       mode: item.allowEmbed ? 'embed' : 'external',
       language,
-      hasSubtitles: SUBTITLES_RE.test(item.rawTitle),
+      hasSubtitles,
       durationSec: item.durationSec,
       channel: item.channel,
       episodeCount: item.episodeCount,
@@ -646,8 +737,10 @@ export function deduplicateDramas(candidates: DramaCandidate[]): DeduplicatedDra
         externalId: item.externalId,
         metadataSource: sourceSite,
         synopsis: item.description?.trim()
-          ? `${item.description.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 1500)}`
+          ? item.description.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 1500)
           : item.rawTitle,
+        genres: extractDramaGenres(item.rawTitle, item.tags, item.isMultiEpisodePlaylist),
+        year: extractDramaYear(item.rawTitle, item.createdTimeSec),
         durationSec: item.durationSec,
         primaryLanguage: language,
         languages: [language],
@@ -669,9 +762,13 @@ export function deduplicateDramas(candidates: DramaCandidate[]): DeduplicatedDra
         existing.cleanTitle = cleanTitle;
         existing.rawTitle = item.rawTitle;
         existing.primaryLanguage = language;
+        existing.metadataSource = sourceSite;
         if (item.thumbnail) existing.thumbnail = item.thumbnail;
       } else if (!existing.thumbnail && item.thumbnail) {
         existing.thumbnail = item.thumbnail;
+      }
+      if (!existing.year) {
+        existing.year = extractDramaYear(item.rawTitle, item.createdTimeSec);
       }
     }
   }
@@ -679,6 +776,7 @@ export function deduplicateDramas(candidates: DramaCandidate[]): DeduplicatedDra
   return [...byNorm.values()].map(({ bestScore: _score, ...d }) => {
     d.links.sort((a, b) => scoreDramaLink(b) - scoreDramaLink(a));
     d.primaryLanguage = d.links[0]?.language || d.primaryLanguage;
+    d.metadataSource = d.links[0]?.sourceSite || d.metadataSource;
     return d;
   });
 }
@@ -699,11 +797,34 @@ function buildUniqueSlug(cleanTitle: string, takenSlugs: Set<string>, collidedWi
   return candidate;
 }
 
-export async function importDramas(databaseUrl: string, limit: number = 50): Promise<{ created: number; updated: number }> {
-  const log = createLog('Drama Importer', 'one-shot');
-  log.header();
+async function readOffset(db: any, key: string): Promise<number> {
+  try {
+    const rows = await db.select({ value: importOffsets.value })
+      .from(importOffsets)
+      .where(eq(importOffsets.key, key));
+    return Number(rows[0]?.value ?? 0) || 0;
+  } catch {
+    return 0;
+  }
+}
 
-  const dmVideos = await fetchDailymotionVideos();
+async function writeOffset(db: any, key: string, value: number): Promise<void> {
+  await db.insert(importOffsets)
+    .values({ key, value, updatedAt: new Date() })
+    .onConflictDoUpdate({
+      target: importOffsets.key,
+      set: { value: sql`excluded.value`, updatedAt: sql`excluded.updated_at` },
+    });
+}
+
+export async function importDramas(databaseUrl: string, limit: number = 40): Promise<number> {
+  const log = createLog('Drama Importer', 'one-shot');
+  const db = createDbClient(databaseUrl, 'neon');
+
+  const dmCursor = await readOffset(db, DM_CURSOR_KEY);
+  const ytCursor = await readOffset(db, YT_CURSOR_KEY);
+
+  const dmVideos = await fetchDailymotionVideos(dmCursor);
   const ownerMap = new Map<string, { ownerId: string; channel: string; count: number }>();
   for (const v of dmVideos) {
     if (!v.ownerId) continue;
@@ -714,16 +835,15 @@ export async function importDramas(databaseUrl: string, limit: number = 50): Pro
       ownerMap.set(v.ownerId, prev);
     }
   }
-  const topOwners = [...ownerMap.values()].sort((a, b) => b.count - a.count).slice(0, 8);
+  const topOwners = [...ownerMap.values()].sort((a, b) => b.count - a.count).slice(0, 6);
   const dmPlaylists = await fetchDailymotionPlaylists(topOwners);
-  const ytVideos = await fetchYouTubeVideos();
+  const ytVideos = await fetchYouTubeVideos(ytCursor);
   const ytPlaylists = await fetchYouTubePlaylists();
 
-  const deduped = deduplicateDramas([...dmVideos, ...dmPlaylists, ...ytVideos, ...ytPlaylists]);
-  log.info(`Discovered ${deduped.length} unique FR/EN drama(s)`);
-  if (deduped.length === 0) return { created: 0, updated: 0 };
+  const deduped = interleaveBySource(deduplicateDramas([...dmVideos, ...dmPlaylists, ...ytVideos, ...ytPlaylists]));
+  log.info(`Discovered ${deduped.length} unique FR/EN drama(s) (dmCursor=${dmCursor}, ytCursor=${ytCursor})`);
+  if (deduped.length === 0) return 0;
 
-  const db = createDbClient(databaseUrl, 'neon');
   const existingMedias = await db.select({
     id: medias.id,
     title: medias.title,
@@ -813,8 +933,10 @@ export async function importDramas(databaseUrl: string, limit: number = 50): Pro
       originalTitle: item.rawTitle.slice(0, 500),
       slug,
       synopsis: item.synopsis,
+      year: item.year,
+      status: 'Released',
       posterUrl: item.thumbnail || undefined,
-      genres: 'Short Drama',
+      genres: item.genres,
       metadataSource: item.metadataSource,
       metadataFreshAt: now,
       linksLastScrapedAt: now,
@@ -887,8 +1009,13 @@ export async function importDramas(databaseUrl: string, limit: number = 50): Pro
     });
     brainItems.push({ id: inserted.id, type: 'drama', title: inserted.title, slug: inserted.slug });
     created++;
-    log.success(`[DRAMA] ${inserted.title} (${item.primaryLanguage}, ${item.links.map((l) => l.mode).join('/')})`);
+    log.success(`[DRAMA] ${inserted.title} (${item.metadataSource}, ${item.primaryLanguage}, ${item.genres})`);
   }
+
+  const nextDmCursor = (dmCursor + 2) % (DM_DISCOVERY_QUERIES.length * DM_MAX_PAGES);
+  const nextYtCursor = (ytCursor + 2) % YT_DISCOVERY_QUERIES.length;
+  await writeOffset(db, DM_CURSOR_KEY, nextDmCursor);
+  await writeOffset(db, YT_CURSOR_KEY, nextYtCursor);
 
   const internalApiUrl = process.env.INTERNAL_API_URL || '';
   const internalApiKey = process.env.INTERNAL_API_KEY || '';
@@ -896,6 +1023,6 @@ export async function importDramas(databaseUrl: string, limit: number = 50): Pro
     await notifyBrainBatch(brainItems, internalApiUrl, internalApiKey);
   }
 
-  log.summary(created + updated, 0);
-  return { created, updated };
+  log.info(`Drama cursors advanced -> dm=${nextDmCursor}, yt=${nextYtCursor}, created=${created}, updated=${updated}`);
+  return created + updated;
 }
