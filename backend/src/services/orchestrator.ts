@@ -50,6 +50,21 @@ function nextScrapeDelay(profile: FailureProfile | undefined): number {
     return Math.min(Math.pow(2, failures) * DAY_MS, MAX_TRANSIENT_BACKOFF_MS);
 }
 
+export const MAX_PENDING_PER_WORKER = 400;
+export const WORKER_TYPES = ['webtoon', 'playwright', 'novel'] as const;
+export type WorkerType = (typeof WORKER_TYPES)[number];
+
+export const QUOTAS_BY_TYPE: ReadonlyArray<{
+    types: readonly string[];
+    workerType: WorkerType;
+    limit: number;
+}> = [
+    { types: ['comic'], workerType: 'webtoon', limit: 50 },
+    { types: ['webtoon', 'manga'], workerType: 'webtoon', limit: 50 },
+    { types: ['jeu'], workerType: 'playwright', limit: 50 },
+    { types: ['novel'], workerType: 'novel', limit: 50 },
+];
+
 export class OrchestratorService {
     private db: D1Database;
     private supabase: any;
@@ -77,24 +92,68 @@ export class OrchestratorService {
         await logger.info('Orchestrator', 'Démarrage du cycle d\'orchestration', {});
         const now = Date.now();
 
-        // 1. UNE seule query D1 : récupère les médias à rafraîchir (LIMIT 100)
-        const { results: staleMedia } = await this.db.prepare(`
-            SELECT media_id, type, metadata_ok, title, slug
-            FROM media_state
-            WHERE next_scrape < ? AND type NOT IN ('book', 'film', 'serie', 'anime')
-            ORDER BY next_scrape ASC
-            LIMIT 200
-        `).bind(now).all<{ media_id: string; type: string; metadata_ok: number; title: string | null; slug: string | null }>();
+        // 1. Backpressure : compter la file pending/processing par worker_type avant de puiser dans D1
+        const countResults = await Promise.all(
+            WORKER_TYPES.map(async (wt) => {
+                const { count, error } = await this.supabase
+                    .from('scraping_jobs')
+                    .select('id', { count: 'exact', head: true })
+                    .eq('worker_type', wt)
+                    .in('status', ['pending', 'processing']);
+                return { wt, count: count ?? 0, error };
+            })
+        );
 
-        if (staleMedia.length === 0) {
-            console.log("✅ Aucun média stale trouvé.");
-            return { processed: 0 };
+        const pendingCounts = new Map<WorkerType, number>();
+        for (const res of countResults) {
+            if (res.error) {
+                console.error(`Erreur comptage queue ${res.wt} Supabase:`, res.error);
+                return { processed: 0 };
+            }
+            pendingCounts.set(res.wt, res.count);
         }
 
-        // Filtrer ceux sans metadata_ok
-        const readyMedia = staleMedia.filter(m => m.metadata_ok);
+        // 2. Queries D1 par quota de type pour éviter qu'un seul type monopolise les 200 slots
+        type StaleMediaRow = {
+            media_id: string;
+            type: string;
+            metadata_ok: number;
+            title: string | null;
+            slug: string | null;
+        };
+        const readyMedia: StaleMediaRow[] = [];
+        const queuedByWorker = new Map<WorkerType, number>(WORKER_TYPES.map((wt) => [wt, 0]));
+
+        for (const bucket of QUOTAS_BY_TYPE) {
+            const currentPending = pendingCounts.get(bucket.workerType) ?? 0;
+            const alreadyQueued = queuedByWorker.get(bucket.workerType) ?? 0;
+            const remainingHeadroom = Math.max(0, MAX_PENDING_PER_WORKER - currentPending - alreadyQueued);
+            const effectiveLimit = Math.min(bucket.limit, remainingHeadroom);
+
+            if (effectiveLimit <= 0) {
+                console.warn(
+                    `⏸️ Backpressure ${bucket.workerType} (${bucket.types.join(',')}): ${currentPending + alreadyQueued}/${MAX_PENDING_PER_WORKER} pending/processing, bucket ignoré.`
+                );
+                continue;
+            }
+
+            const placeholders = bucket.types.map(() => '?').join(', ');
+            const { results } = await this.db.prepare(`
+                SELECT media_id, type, metadata_ok, title, slug
+                FROM media_state
+                WHERE next_scrape < ? AND metadata_ok = 1 AND type IN (${placeholders})
+                ORDER BY next_scrape ASC
+                LIMIT ?
+            `).bind(now, ...bucket.types, effectiveLimit).all<StaleMediaRow>();
+
+            if (results.length > 0) {
+                readyMedia.push(...results);
+                queuedByWorker.set(bucket.workerType, alreadyQueued + results.length);
+            }
+        }
+
         if (readyMedia.length === 0) {
-            console.log("⏳ Aucun média avec métadonnées prêtes.");
+            console.log("✅ Aucun média stale éligible trouvé (ou tous les workers sous backpressure).");
             return { processed: 0 };
         }
 
@@ -295,7 +354,7 @@ export class OrchestratorService {
         // 7. UN SEUL batch D1 pour UPDATE les next_scrape
         await runScrapeUpdates(jobStatements);
 
-        await logger.audit('Orchestrator', `Cycle terminé: ${insertValues.length} jobs créés sur ${staleMedia.length} médias analysés`, { processed: insertValues.length, deferred: deferStatements.length });
+        await logger.audit('Orchestrator', `Cycle terminé: ${insertValues.length} jobs créés sur ${readyMedia.length} médias analysés`, { processed: insertValues.length, deferred: deferStatements.length });
         return { processed: insertValues.length };
     }
 }
