@@ -12,6 +12,7 @@ export const GET: APIRoute = async () => {
     { loc: '/films', changefreq: 'daily', priority: '0.9' },
     { loc: '/series', changefreq: 'daily', priority: '0.9' },
     { loc: '/animes', changefreq: 'daily', priority: '0.9' },
+    { loc: '/dramas', changefreq: 'daily', priority: '0.9' },
     { loc: '/games', changefreq: 'weekly', priority: '0.7' },
     { loc: '/books', changefreq: 'weekly', priority: '0.7' },
     { loc: '/novels', changefreq: 'weekly', priority: '0.7' },
@@ -37,7 +38,7 @@ export const GET: APIRoute = async () => {
   // (/films, /animes...) ne sont reserves qu'aux pages de categorie et
   // repondaient 200 avec un soft 404, donc aucune page media n'etait indexee.
   const typeSlug: Record<string, string> = {
-    film: 'film', serie: 'serie', anime: 'anime',
+    film: 'film', serie: 'serie', anime: 'anime', drama: 'drama',
     jeu: 'jeu', webtoon: 'webtoon', comic: 'comic',
     book: 'book', novel: 'novel',
   };

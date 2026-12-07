@@ -3,7 +3,7 @@ import { MediaCard } from './MediaCard';
 import type { Media } from '@/lib/api';
 import { useT } from '@/lib/translate-init';
 
-const TYPE_ORDER = ['film', 'serie', 'anime', 'jeu', 'webtoon', 'comic', 'book', 'novel'] as const;
+const TYPE_ORDER = ['film', 'serie', 'anime', 'drama', 'jeu', 'webtoon', 'comic', 'book', 'novel'] as const;
 
 function hashString(value: string): number {
   let hash = 2166136261;

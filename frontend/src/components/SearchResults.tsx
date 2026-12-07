@@ -10,6 +10,7 @@ const TYPES = [
   { value: 'film', label: 'Films' },
   { value: 'serie', label: 'Series' },
   { value: 'anime', label: 'Animes' },
+  { value: 'drama', label: 'Dramas' },
   { value: 'jeu', label: 'Jeux' },
   { value: 'comic', label: 'Comics' },
   { value: 'webtoon', label: 'Webtoons' },

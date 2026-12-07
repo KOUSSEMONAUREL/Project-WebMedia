@@ -22,10 +22,10 @@ try {
   error = e.message || "Erreur lors du chargement.";
 }
 
-const isEpisode = type === 'serie' || type === 'anime';
+const isEpisode = type === 'serie' || type === 'anime' || type === 'drama';
 const hasEpisodes = isEpisode && (media?.episodes?.length ?? 0) > 0;
 const hasLinks = (media?.links?.length ?? 0) > 0 || (media?.legalLinks?.length ?? 0) > 0;
-const isStreaming = type === 'film' || type === 'serie' || type === 'anime';
+const isStreaming = type === 'film' || type === 'serie' || type === 'anime' || type === 'drama';
 
 const data = media ? {
   id: media.id, type: media.type, title: media.title, slug: media.slug,
@@ -33,12 +33,12 @@ const data = media ? {
 } : null;
 
 const ogTypeMap: Record<string, string> = {
-  film: 'video.movie', serie: 'video.tv_show', anime: 'video.tv_show',
+  film: 'video.movie', serie: 'video.tv_show', anime: 'video.tv_show', drama: 'video.tv_show',
   jeu: 'website', webtoon: 'website', comic: 'website', book: 'website', novel: 'website',
 };
 
 const ldTypeMap: Record<string, 'Movie' | 'TVSeries' | 'VideoGame' | 'Book' | 'CreativeWork'> = {
-  film: 'Movie', serie: 'TVSeries', anime: 'TVSeries',
+  film: 'Movie', serie: 'TVSeries', anime: 'TVSeries', drama: 'TVSeries',
   jeu: 'VideoGame', webtoon: 'CreativeWork', comic: 'Book', book: 'Book', novel: 'Book',
 };
 

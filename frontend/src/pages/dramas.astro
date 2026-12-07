@@ -1,0 +1,19 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { CategoryGrid } from '../components/CategoryGrid';
+import { getMediaByType } from '../lib/api';
+
+let initialData: any[] = [];
+let initialTotal = 0;
+try {
+  const result = await getMediaByType('drama', { limit: 20, sort: 'created_at', order: 'desc' });
+  initialData = result.data || [];
+  initialTotal = result.total || 0;
+} catch (e) {
+  console.error('[dramas] SSR error:', e);
+}
+---
+
+<Layout title="Dramas" description="Tous les short dramas complets et gratuits disponibles sur WebMediia." canonicalUrl="https://www.webmediia.cfd/dramas">
+  <CategoryGrid type="drama" title="Dramas" client:visible initialData={initialData} initialTotal={initialTotal} />
+</Layout>

@@ -8,6 +8,7 @@ const MEDIA_TABS: { type: MediaType; label: string }[] = [
   { type: 'film', label: 'Films' },
   { type: 'serie', label: 'Series' },
   { type: 'anime', label: 'Animes' },
+  { type: 'drama', label: 'Dramas' },
   { type: 'jeu', label: 'Jeux' },
   { type: 'comic', label: 'Comics' },
   { type: 'webtoon', label: 'Webtoons' },

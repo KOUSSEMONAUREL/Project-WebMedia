@@ -10,6 +10,7 @@ const typeLabel: Record<string, string> = {
   film:    'Film',
   serie:   'Série',
   anime:   'Animé',
+  drama:   'Drama',
   jeu:     'Jeu',
   webtoon: 'Webtoon',
   comic:   'Comic',
@@ -21,6 +22,7 @@ const typeColors: Record<string, string> = {
   film:    'bg-sky-700',
   serie:   'bg-violet-700',
   anime:   'bg-rose-700',
+  drama:   'bg-pink-700',
   jeu:     'bg-emerald-700',
   webtoon: 'bg-amber-700',
   comic:   'bg-blue-700',
@@ -32,6 +34,7 @@ const typeGradients: Record<string, string> = {
   film:    'from-sky-950/60 via-sky-900/30 to-card',
   serie:   'from-violet-950/60 via-violet-900/30 to-card',
   anime:   'from-rose-950/60 via-rose-900/30 to-card',
+  drama:   'from-pink-950/60 via-pink-900/30 to-card',
   jeu:     'from-emerald-950/60 via-emerald-900/30 to-card',
   webtoon: 'from-amber-950/60 via-amber-900/30 to-card',
   comic:   'from-blue-950/60 via-blue-900/30 to-card',
@@ -43,6 +46,7 @@ const typeLabelUpper: Record<string, string> = {
   film:    'FILM',
   serie:   'SERIE',
   anime:   'ANIME',
+  drama:   'DRAMA',
   jeu:     'JEU',
   webtoon: 'WEBTOON',
   comic:   'COMIC',
@@ -68,6 +72,12 @@ const typeIcons: Record<string, ReactNode> = {
     <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
       <path d="M22 14.4c0 .9-.8 1.6-1.6 1.6H12l-4 5V0h12.4c.9 0 1.6.7 1.6 1.6V14.4z"/>
       <line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="14" y2="12"/>
+    </svg>
+  ),
+  drama: (
+    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+      <rect x="6" y="2" width="12" height="20" rx="2"/>
+      <polygon points="10 9 15 12 10 15 10 9"/>
     </svg>
   ),
   jeu: (

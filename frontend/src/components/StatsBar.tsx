@@ -5,6 +5,7 @@ const CATEGORIES: { type: string; label: string; href: string }[] = [
   { type: 'film', label: 'Films', href: '/films' },
   { type: 'serie', label: 'Series', href: '/series' },
   { type: 'anime', label: 'Animes', href: '/animes' },
+  { type: 'drama', label: 'Dramas', href: '/dramas' },
   { type: 'jeu', label: 'Games', href: '/games' },
   { type: 'book', label: 'Books', href: '/books' },
   { type: 'novel', label: 'Light Novels', href: '/novels' },

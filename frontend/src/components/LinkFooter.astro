@@ -6,10 +6,46 @@ const active = links.filter((l: any) => {
   const isActive = (l.is_active ?? l.isActive ?? 1) !== 0;
   return isActive && !l.episode_id && !l.episodeId;
 });
-const isStreaming = type === 'film' || type === 'serie' || type === 'anime';
+const isStreaming = type === 'film' || type === 'serie' || type === 'anime' || type === 'drama';
+const isDrama = type === 'drama';
 const showDynamic = type === 'film' && !!tmdbId;
 const showDbLinks = !isStreaming;
 const show = active.length > 0 || legalLinks.length > 0 || showDynamic;
+
+function toDramaEmbedUrl(rawUrl: string): string | null {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.replace(/^www\./, '');
+    if (host === 'dailymotion.com' || host === 'dai.ly') {
+      const m = u.pathname.match(/\/(?:embed\/)?video\/([a-zA-Z0-9]+)/);
+      if (m) return `https://www.dailymotion.com/embed/video/${m[1]}`;
+      if (host === 'dai.ly') {
+        const id = u.pathname.replace(/^\//, '').split('/')[0];
+        if (id) return `https://www.dailymotion.com/embed/video/${id}`;
+      }
+    }
+    if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtu.be') {
+      if (u.pathname.startsWith('/embed/')) return rawUrl;
+      const listId = u.searchParams.get('list');
+      if (u.pathname === '/playlist' && listId) {
+        return `https://www.youtube.com/embed/videoseries?list=${encodeURIComponent(listId)}`;
+      }
+      const vId = host === 'youtu.be' ? u.pathname.replace(/^\//, '').split('/')[0] : u.searchParams.get('v');
+      if (vId) return `https://www.youtube.com/embed/${vId}`;
+    }
+  } catch {}
+  return null;
+}
+
+const dramaEmbedLinks = isDrama
+  ? active
+      .filter((l: any) => l.quality === 'embed')
+      .map((l: any) => ({ ...l, embedUrl: toDramaEmbedUrl(l.url) }))
+      .filter((l: any) => !!l.embedUrl)
+  : [];
+const dramaExternalLinks = isDrama
+  ? active.filter((l: any) => l.quality !== 'embed' || !toDramaEmbedUrl(l.url))
+  : [];
 
 const label = type === 'jeu' ? 'Téléchargement' : (type === 'book' || type === 'novel') ? 'Lecture' : 'Streaming';
 const groups = new Map<string, any[]>();
@@ -60,6 +96,45 @@ const STREAMING_SOURCES = [
     </div>
   )}
 
+  {isDrama && dramaEmbedLinks.length > 0 && (
+    <div>
+      <h3 class="text-xs font-semibold uppercase tracking-widest mb-3" style="color: rgba(255,255,255,0.4);">Streaming</h3>
+      <div class="w-full aspect-video rounded-xl overflow-hidden mb-3" style="background: rgba(0,0,0,0.5);">
+        <iframe id="drama-iframe" src={dramaEmbedLinks[0].embedUrl} class="w-full h-full" allow="autoplay; encrypted-media; fullscreen" allowfullscreen referrerpolicy="origin"></iframe>
+      </div>
+      <div class="flex flex-wrap gap-2" id="drama-source-btns">
+        {dramaEmbedLinks.map((lnk: any, i: number) => (
+          <button data-src={lnk.embedUrl}
+             class="source-btn inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium transition-all cursor-pointer"
+             style={`background: ${i === 0 ? 'rgba(59,130,246,0.12)' : 'rgba(255,255,255,0.04)'}; border: 1px solid ${i === 0 ? 'rgba(59,130,246,0.25)' : 'rgba(255,255,255,0.06)'}; color: ${i === 0 ? '#60A5FA' : 'rgba(255,255,255,0.7)'};`}>
+            <span>{lnk.source_site || lnk.sourceSite || 'Source'}</span>
+            {lnk.language && (
+              <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded" style="background: rgba(255,255,255,0.06); color: rgba(255,255,255,0.6);">{lnk.language}</span>
+            )}
+          </button>
+        ))}
+      </div>
+    </div>
+  )}
+
+  {isDrama && dramaExternalLinks.length > 0 && (
+    <div>
+      <h3 class="text-xs font-semibold uppercase tracking-widest mb-3" style="color: rgba(255,255,255,0.4);">Liens externes</h3>
+      <div class="flex flex-wrap gap-2">
+        {dramaExternalLinks.map((lnk: any) => (
+          <a href={lnk.url} target="_blank" rel="noreferrer noopener"
+             class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium transition-all"
+             style="background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.06); color: rgba(255,255,255,0.75);">
+            <span>Regarder sur {lnk.source_site || lnk.sourceSite || 'Source'}</span>
+            {lnk.language && (
+              <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded" style="background: rgba(255,255,255,0.06); color: rgba(255,255,255,0.5);">{lnk.language}</span>
+            )}
+          </a>
+        ))}
+      </div>
+    </div>
+  )}
+
   {showDbLinks && active.length > 0 && (
     <div>
       <h3 class="text-xs font-semibold uppercase tracking-widest mb-3" style="color: rgba(255,255,255,0.4);">{label}</h3>
@@ -94,21 +169,25 @@ const STREAMING_SOURCES = [
 
 <script>
   document.addEventListener('astro:page-load', () => {
-    const btns = document.querySelectorAll('#film-source-btns .source-btn');
-    const iframe = document.getElementById('film-iframe');
-    if (!btns.length || !iframe) return;
-    btns.forEach(btn => {
-      btn.addEventListener('click', () => {
-        iframe.src = btn.dataset.src;
-        btns.forEach(b => {
-          b.style.background = 'rgba(255,255,255,0.04)';
-          b.style.borderColor = 'rgba(255,255,255,0.06)';
-          b.style.color = 'rgba(255,255,255,0.7)';
+    const wireSwitch = (btnSelector: string, iframeId: string) => {
+      const btns = document.querySelectorAll<HTMLButtonElement>(btnSelector);
+      const iframe = document.getElementById(iframeId) as HTMLIFrameElement | null;
+      if (!btns.length || !iframe) return;
+      btns.forEach(btn => {
+        btn.addEventListener('click', () => {
+          iframe.src = btn.dataset.src || '';
+          btns.forEach(b => {
+            b.style.background = 'rgba(255,255,255,0.04)';
+            b.style.borderColor = 'rgba(255,255,255,0.06)';
+            b.style.color = 'rgba(255,255,255,0.7)';
+          });
+          btn.style.background = 'rgba(59,130,246,0.12)';
+          btn.style.borderColor = 'rgba(59,130,246,0.25)';
+          btn.style.color = '#60A5FA';
         });
-        btn.style.background = 'rgba(59,130,246,0.12)';
-        btn.style.borderColor = 'rgba(59,130,246,0.25)';
-        btn.style.color = '#60A5FA';
       });
-    });
+    };
+    wireSwitch('#film-source-btns .source-btn', 'film-iframe');
+    wireSwitch('#drama-source-btns .source-btn', 'drama-iframe');
   });
 </script>

@@ -279,7 +279,7 @@ const TYPE_NORMALIZE: Record<string, string> = {
     'manga': 'comic', 'bande-dessinee': 'comic',
 };
 
-const VALID_TYPES = new Set(['anime', 'comic', 'film', 'jeu', 'novel', 'serie', 'webtoon']);
+const VALID_TYPES = new Set(['anime', 'comic', 'drama', 'film', 'jeu', 'novel', 'serie', 'webtoon']);
 
 function normalizeType(type: string, id: string): string {
     const normalized = TYPE_NORMALIZE[type] || type;

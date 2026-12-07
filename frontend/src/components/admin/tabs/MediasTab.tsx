@@ -24,7 +24,7 @@ import Pagination from './Pagination';
 
 const API_KEY = import.meta.env.PUBLIC_API_KEY || '';
 
-const MEDIA_TYPES = ['all', 'movie', 'serie', 'anime', 'game', 'comic', 'webtoon', 'book', 'novel'];
+const MEDIA_TYPES = ['all', 'movie', 'serie', 'anime', 'drama', 'game', 'comic', 'webtoon', 'book', 'novel'];
 
 async function getToken() {
   const session = await authClient.getSession();

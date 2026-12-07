@@ -240,7 +240,7 @@ export async function getMediaDetails(type: string, slug: string): Promise<ApiRe
     if (import.meta.env.DEV) {
       console.warn('[api] getMediaDetails failed, mock fallback for', type, slug);
       const typeMap: Record<string, string> = {
-        films: 'film', series: 'serie', animes: 'anime',
+        films: 'film', series: 'serie', animes: 'anime', dramas: 'drama',
         jeux: 'jeu', webtoons: 'webtoon', comics: 'comic'
       };
       const mockType = typeMap[type] || type;

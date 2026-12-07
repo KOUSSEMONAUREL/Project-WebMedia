@@ -7,6 +7,7 @@ const typeColors: Record<string, string> = {
   film:    'bg-sky-700',
   serie:   'bg-violet-700',
   anime:   'bg-rose-700',
+  drama:   'bg-pink-700',
   jeu:     'bg-emerald-700',
   webtoon: 'bg-amber-700',
   comic:   'bg-blue-700',

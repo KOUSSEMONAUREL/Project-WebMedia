@@ -11,7 +11,8 @@
     "migrate:turso": "node dist/migrate-turso-identity.js",
     "backfill:igdb": "node dist/backfill-igdb-identity.js",
     "probe:igdb": "node dist/probe-igdb.js",
-    "propagate:parents": "node dist/propagate-job-parents.js"
+    "propagate:parents": "node dist/propagate-job-parents.js",
+    "import:drama": "node dist/run-drama.js"
   },
   "dependencies": {
     "@fsoc/royalroadl-api": "^0.16.3",

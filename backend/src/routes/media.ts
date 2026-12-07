@@ -217,7 +217,7 @@ mediaRoutes.get('/all', async (c) => {
 
 // ========== GET /api/media (Listing par type + filtres) ==========
 const listMediaSchema = z.object({
-    type: z.enum(['film', 'serie', 'anime', 'jeu', 'webtoon', 'comic', 'book', 'novel']),
+    type: z.enum(['film', 'serie', 'anime', 'drama', 'jeu', 'webtoon', 'comic', 'book', 'novel']),
     sort: z.enum(['created_at', 'title', 'rating', 'year']).optional().default('created_at'),
     order: z.enum(['asc', 'desc']).optional().default('desc'),
     limit: z.coerce.number().int().min(1).max(200).optional().default(20),
@@ -473,7 +473,7 @@ mediaRoutes.get('/:type/:slug', async (c) => {
 // ========== POST /api/media ==========
 const createMediaSchema = z.object({
     title: z.string().min(1).max(500),
-    type: z.enum(['film', 'serie', 'anime', 'jeu', 'webtoon', 'comic', 'book', 'novel']),
+    type: z.enum(['film', 'serie', 'anime', 'drama', 'jeu', 'webtoon', 'comic', 'book', 'novel']),
     year: z.number().int().min(1900).max(2100),
     synopsis: z.string().optional(),
     posterUrl: z.string().url().optional(),
@@ -528,7 +528,7 @@ mediaRoutes.post('/', async (c, next) => {
 const STATS_KV_KEY = 'media:stats:v1';
 const STATS_TTL_S = 7 * 24 * 60 * 60; // 7 jours
 
-const STATS_TYPES = ['film', 'serie', 'anime', 'jeu', 'book', 'novel', 'comic', 'webtoon'] as const;
+const STATS_TYPES = ['film', 'serie', 'anime', 'drama', 'jeu', 'book', 'novel', 'comic', 'webtoon'] as const;
 
 // Les compteurs changent une fois par semaine : on laisse le cache edge servir
 // 1 jour. C'est ce qui evite d'epuiser les 100 000 lectures KV/jour du free,

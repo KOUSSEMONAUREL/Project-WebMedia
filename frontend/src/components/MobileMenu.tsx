@@ -11,6 +11,7 @@ const navLinks = [
   { label: 'Films', href: '/films' },
   { label: 'Series', href: '/series' },
   { label: 'Animes', href: '/animes' },
+  { label: 'Dramas', href: '/dramas' },
   { label: 'Jeux', href: '/games' },
   { label: 'Comics', href: '/comics' },
   { label: 'Webtoons', href: '/webtoons' },
