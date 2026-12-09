@@ -125,7 +125,7 @@ une propriété du site servi sans JS, pas de notre IP. Verdict `UNKNOWN`, pas `
 
 | Extension | Domaine upstream | Verdict | Preuve | Condition de revivification |
 |---|---|---|---|---|
-| `en/toonkotsu` | `toonkotsu.com` | UNKNOWN | Revu le **2026-11-15** (issue #642) : `/` et `/cdn/v1/browse?sort=popular&order=desc&page=1&limit=5` → **200** (23 238 o), mais les fiches restent derrière le défi : `/title/vz5r6i-chainsaw-man` → `403` + **5 809 o** et `/title/hhimlm-solo-leveling` → `403` + **5 812 o**, `<title>Just a moment...</title>` | `LOCAL_RECHECK: VPNGate` — le défi Cloudflare sur les fiches décrit l’IP du runner, pas le site |
+| `en/toonkotsu` | `toonkotsu.com` | RETIRÉ | Revu le **2026-12-09** (issue #784) depuis la CI, en IPv4 (`curl -4`, UA Chrome, sans tunnel) : `/browse` → **200**, 367 806 o, nombreux liens `/manga/<id>` ; `/api/browse` → **200**, JSON 24 161 o (`total` 108 143) ; fiche `/manga/w0tx7b1a1` → **200**, 996 875 o, titre « The Fragrant Flower Blooms With Dignity · Toonkotsu » ; l'ancienne fiche `/title/vz5r6i-chainsaw-man` répond toujours **200** (1 036 597 o). Ancienne preuve (2026-11-15) : fiches `/title/...` en `403` challenge Cloudflare | n/a — source rouverte (candidat `NOUVEAU`/`BUILD`, aucun `.ts` commité) |
 
 #### Pourquoi ces quatre ne sont pas portées maintenant
 
