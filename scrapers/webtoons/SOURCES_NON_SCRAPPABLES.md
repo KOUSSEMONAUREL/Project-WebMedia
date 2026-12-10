@@ -102,7 +102,7 @@ challenge, ~5,4 ko, `cf-ray` en `CDG` (Paris) pour les trois domaines distincts.
 | Extension | Domaine upstream | Verdict | Preuve | Condition de revivification |
 |---|---|---|---|---|
 | `en/theblank` | `theblank.net` | BLOCKED | `403` + **5 446 o**, `<title>Just a moment...</title>`, en-têtes `server: cloudflare` et **`cf-mitigated: challenge`** (`cf-ray: a45ee8144da13ce1-CDG`) : challenge Cloudflare interactif, aucun catalogue dans le corps | Un `GET` sans navigateur rend un catalogue lisible (bascule en Defensive mode, ou `cf_clearance` obtenable sans JS) |
-| `fr/astralmanga` | `astral-manga.fr` | BLOCKED | `403` + **5 470 o**, `Just a moment...`, `cf-mitigated: challenge` (`cf-ray: a45ee814b8cf9dae-CDG`) — identique au précédent | idem |
+| `fr/astralmanga` | `astral-manga.fr` | RETIRÉ | Revu le **2026-12-10** (issue #786, Phase 0), en IPv4 (`curl -4`, UA Chrome, sans tunnel) : `GET /` → **200**, 372 135 o, catalogue Next.js avec liens `/manga/<uuid>` ; fiche `/manga/84152553-d710-43b3-9677-a07df2778972` → **200**, 411 754 o, titre « Juujika no Rokunin - Astral Manga ». Ancienne preuve (2026-10-05) : `403` + **5 470 o**, `Just a moment...`, `cf-mitigated: challenge` (`cf-ray: a45ee814b8cf9dae-CDG`) | n/a — source rouverte (candidat `NOUVEAU`/`BUILD`, aucun `.ts` commité) |
 | `fr/softepsilonscan` | `epsilonsoft.to` | BLOCKED | `403` + **5 469 o**, `Just a moment...`, `cf-mitigated: challenge` (`cf-ray: a45ee8151c7a2a10-CDG`) | idem |
 | `fr/epsilonscan` | `epsilonsoft.to` | BLOCKED | **Même domaine que `fr/softepsilonscan`** : les deux `build.gradle.kts` upstream pointent sur `epsilonsoft.to`, donc deux sources logiques sur une seule origine. Réponse identique à la précédente (`403`, 5 469 o) | Une seule fois la condition d'`fr/softepsilonscan` remplie, les deux sont portables : ne pas les re-sonder séparément |
 
@@ -127,7 +127,7 @@ une propriété du site servi sans JS, pas de notre IP. Verdict `UNKNOWN`, pas `
 |---|---|---|---|---|
 | `en/toonkotsu` | `toonkotsu.com` | RETIRÉ | Revu le **2026-12-09** (issue #784) depuis la CI, en IPv4 (`curl -4`, UA Chrome, sans tunnel) : `/browse` → **200**, 367 806 o, nombreux liens `/manga/<id>` ; `/api/browse` → **200**, JSON 24 161 o (`total` 108 143) ; fiche `/manga/w0tx7b1a1` → **200**, 996 875 o, titre « The Fragrant Flower Blooms With Dignity · Toonkotsu » ; l'ancienne fiche `/title/vz5r6i-chainsaw-man` répond toujours **200** (1 036 597 o). Ancienne preuve (2026-11-15) : fiches `/title/...` en `403` challenge Cloudflare | n/a — source rouverte (candidat `NOUVEAU`/`BUILD`, aucun `.ts` commité) |
 
-#### Pourquoi ces quatre ne sont pas portées maintenant
+#### Pourquoi ces trois ne sont pas portées maintenant
 
 Un port `BaseScraper` fait `axios.get()` puis `cheerio.load()`. Face à `cf-mitigated:
 challenge`, il recevrait 5,4 ko de page d'attente, `getSearch()` renverrait
@@ -287,8 +287,10 @@ elle un 403 de runner ne prouve rien.
 
 Restent à trancher, et **ceci n'est pas du ressort d'un registre** :
 
-- `astral-manga.fr` : 403 de défi Cloudflare. Il faut une sonde **via WARP** pour
-  savoir si le site s'ouvre ailleurs. À ce stade : `UNKNOWN`.
+- `astral-manga.fr` : résolu le **2026-12-10** (issue #786, Phase 0) : `GET /` →
+  **200**, 372 135 o, catalogue Next.js avec liens `/manga/<uuid>` ; fiche
+  `/manga/84152553-d710-43b3-9677-a07df2778972` → **200**, titre « Juujika no
+  Rokunin - Astral Manga ». Voir la ligne `fr/astralmanga` du tableau BLOCKED.
 - `phenix-scans.co` : un 523 est un côté serveur cassé, ce qui est réversible.
   Un seul point de mesure ne suffit pas pour `IGNORE`.
 - `warforrayuba` : sa `baseUrl` historique pointait vers une page GitHub
@@ -635,7 +637,7 @@ la recherche repond sur des titres reels.
 
 ### Ce qui reste reellement bloqué
 
-Les quatre sources du cycle du 2026-10-06 (`theblank`, `astralmanga`, `epsilonscan`,
+Les trois autres sources du cycle du 2026-10-06 (`theblank`, `epsilonscan`,
 `softepsilonscan`) restent `BLOCKED`, et cette fois pour la bonne raison : leur
 *catalogue* lui-même est derrière le challenge. Sonde du 2026-10-09 sur la racine des
 trois domaines distincts : `403`, ~5,4 ko, `<title>Just a moment...</title>`,
