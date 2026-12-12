@@ -4,24 +4,34 @@ import type { Manga, Chapter, Page, SearchResult } from '../../../engine/types';
 /**
  * Transcompilation of keiyoushi `en/ebookrenta` (EbookRenta.kt + Dto.kt).
  *
- * HTML lists at `/renta/sc/frm/search`, details at `/renta/sc/frm/item/<id>`
- * with chapters embedded as `ItemStore.set(...)` JSON (`JSON.parse(`...`)`),
- * pages built from viewer vars (`url_base2`, `max_page`, `auth_key`, `prd_ser`).
- * The site requires `r18=1` + `rbc=1002` cookies, sent on every request.
+ * The site was rewritten upstream (2026-12): the catalogue is now the JSON
+ * API `GET /ext/search/?word=…&per_page=60&page=N&sort=…` (sorts:
+ * `sales_month` par défaut, `latest_release_at`), the series page is
+ * `/item/<series_id>` and the reader is `/read/?ser=<prd_ser>` (the sample
+ * flag adds `&smpl=1`). Requests carry the `r18=1; rbc=1002` cookies.
+ *
+ * Verified upstream only: the CI runner gets the AWS WAF challenge
+ * (`202`, `x-amzn-waf-action: challenge`) on every endpoint, so live
+ * validation is deferred to a local/VPN recheck.
  */
 
-interface RentaItemDto {
-  prd_ser: string;
-  prd_name: string;
-  date_s: string;
-  prd_rental: number;
-  prd_rental_free: number;
-  prd_rental_free_buy: number;
-  prd_rental_all_free: number;
-  prd_rental_all_free_buy: number;
-  prd_rental_future: number;
-  block_sample: number;
+interface SeriesItem {
+  series_id: string;
+  series_name: string;
+  author?: string[] | null;
+  genre_main?: string[] | null;
+  is_completed?: boolean | null;
+  series_desc?: string | null;
+  last_prd_ser?: string | null;
 }
+
+interface SearchResponse {
+  total: number;
+  items: SeriesItem[];
+}
+
+const PAGE_SIZE = 60;
+const COVER_HOST = 'https://img.ebookrenta.com/lc/sc/item/cover';
 
 export class EbookRentaScraper extends BaseScraper {
   readonly name = 'EbookRenta';
@@ -31,139 +41,143 @@ export class EbookRentaScraper extends BaseScraper {
   private readonly cookies = 'r18=1; rbc=1002';
 
   private async fetchSearch(query: string, page: number, sort: string): Promise<SearchResult> {
-    const params = new URLSearchParams({ word: query, sort, type: 'desc', page: String(page) });
-    const res = await this.get(`${this.baseUrl}/renta/sc/frm/search?${params.toString()}`, {
-      headers: { Cookie: this.cookies },
+    const params = new URLSearchParams({
+      word: query,
+      per_page: String(PAGE_SIZE),
+      page: String(page),
+      sort,
     });
-    const $ = this.$(res.data);
-    const mangas: Manga[] = $('.search-typeDesc-listItem').toArray().map(node => {
-      const $item = $(node);
-      const link = $item.find('a.search-typeDesc-titleLink').first();
-      const href = link.attr('href') || '';
-      const id = href.split('/').filter(Boolean).pop() || href;
-      return {
-        title: link.text().trim(),
-        url: id,
-        thumbnailUrl: $item.find('img').first().attr('src') || '',
-        lang: this.lang,
-      };
+    const res = await this.get(`${this.baseUrl}/ext/search/?${params.toString()}`, {
+      headers: {
+        'X-Requested-With': 'XMLHttpRequest',
+        Accept: 'application/json',
+        Cookie: this.cookies,
+      },
     });
-    const pager = $('#ja-search-Pn-wrap');
-    const hasNextPage = pager.length > 0 && pager.attr('data-now') !== pager.attr('data-max');
-    return { mangas, hasNextPage };
+    const data = res.data as SearchResponse;
+    const items = Array.isArray(data.items) ? data.items : [];
+    const mangas: Manga[] = items.map((item) => ({
+      title: item.series_name,
+      url: `${this.baseUrl}/item/${item.series_id}`,
+      thumbnailUrl: item.last_prd_ser
+        ? `${COVER_HOST}/9-${item.last_prd_ser}-c400.jpg`
+        : '',
+      lang: this.lang,
+    }));
+    return { mangas, hasNextPage: page * PAGE_SIZE < data.total };
   }
 
   async getPopular(page = 1): Promise<SearchResult> {
-    return this.fetchSearch('', page, '3');
+    return this.fetchSearch('', page, 'sales_month');
   }
 
   async getLatest(page = 1): Promise<SearchResult> {
-    return this.fetchSearch('', page, '');
+    return this.fetchSearch('', page, 'latest_release_at');
   }
 
   async getSearch(query: string, page = 1): Promise<SearchResult> {
-    return this.fetchSearch(query.trim(), page, '3');
+    return this.fetchSearch(query.trim(), page, 'sales_month');
+  }
+
+  private seriesId(mangaUrl: string): string {
+    try {
+      const segments = new URL(mangaUrl, this.baseUrl).pathname.split('/').filter(Boolean);
+      const itemIndex = segments.indexOf('item');
+      if (itemIndex >= 0 && segments[itemIndex + 1]) return segments[itemIndex + 1];
+      return segments.pop() ?? mangaUrl;
+    } catch {
+      return mangaUrl;
+    }
+  }
+
+  private async fetchSeriesHtml(mangaUrl: string): Promise<string> {
+    const res = await this.get(`${this.baseUrl}/item/${this.seriesId(mangaUrl)}`, {
+      headers: { Cookie: this.cookies },
+    });
+    return String(res.data);
   }
 
   async getMangaDetails(mangaUrl: string): Promise<Partial<Manga>> {
-    const id = mangaUrl.split('/').filter(Boolean).pop() ?? mangaUrl;
-    const res = await this.get(`${this.baseUrl}/renta/sc/frm/item/${id}`, {
-      headers: { Cookie: this.cookies },
-    });
-    const $ = this.$(res.data);
-    const title = $('h1.fvSeries-desc-title').first().text().trim();
-    const author = $('#js-productDetailsSection [data-schema-attribute=author] a').toArray()
-      .map(a => $(a).text().trim()).filter(Boolean).join(', ') || undefined;
-    const description = $('[data-text-type=textViewMore_toggle]').first().text().trim() || undefined;
-    const genre = $('.item-tags_wrap a:not([href*=price])').toArray()
-      .map(a => $(a).text().trim().replace(/_/g, ' ')).filter(Boolean).join(', ') || undefined;
-    const status: Manga['status'] = $('.item-tags_wrap a[href$="keyword=Completed"]').length > 0 ? 0 : 1;
-    const thumbnailUrl = $('img.fvSeries-cover-image').first().attr('src') || '';
-    return { title, url: id, thumbnailUrl, lang: this.lang, author, description, genre, status };
+    const $ = this.$(await this.fetchSeriesHtml(mangaUrl));
+    const title = $('h1.series-summary__title').first().text().trim();
+    const author = $('.series-summary__author-list a').toArray()
+      .map((element) => $(element).text().trim())
+      .filter(Boolean)
+      .join(', ') || undefined;
+    const description = $('.series_description p').first().text().trim() || undefined;
+    const genre = $('.series-summary__genre a').toArray()
+      .map((element) => $(element).text().trim().replace(/_/g, ' '))
+      .filter(Boolean)
+      .join(', ') || undefined;
+    const complete = $('.series-summary__badge--complete').first().attr('data-complete');
+    const status: Manga['status'] = complete === '1' ? 0 : complete === '0' ? 1 : undefined;
+    const thumbnail = $('img.series-cover__img').first().attr('data-src')
+      ?? $('img.series-cover__img').first().attr('src')
+      ?? '';
+    return {
+      title: title || undefined,
+      url: `${this.baseUrl}/item/${this.seriesId(mangaUrl)}`,
+      thumbnailUrl: thumbnail ? this.absUrl(thumbnail) : '',
+      description,
+      author,
+      genre,
+      status,
+      lang: this.lang,
+    };
   }
 
   async getChapterList(mangaUrl: string): Promise<Chapter[]> {
-    const id = mangaUrl.split('/').filter(Boolean).pop() ?? mangaUrl;
-    const res = await this.get(`${this.baseUrl}/renta/sc/frm/item/${id}`, {
-      headers: { Cookie: this.cookies },
-    });
-    const $ = this.$(res.data);
-    const scripts = $('script').toArray().map(s => $(s).html() || '');
-    const script = scripts.find(t => t.includes('ItemStore.set'));
-    if (!script) return [];
-    const marker = 'JSON.parse(';
-    const startIdx = script.indexOf(marker);
-    if (startIdx < 0) return [];
-    const after = script.slice(startIdx + marker.length);
-    const bt = String.fromCharCode(96);
-    let raw: string;
-    if (after.trimStart().startsWith(bt)) {
-      const inner = after.slice(after.indexOf(bt) + 1);
-      raw = inner.split(bt + ');')[0] || '';
-    } else {
-      raw = after;
-    }
-    const unescaped = raw.replace(/\\(.)/g, '$1');
-    let items: Record<string, RentaItemDto>;
-    try {
-      items = JSON.parse(unescaped) as Record<string, RentaItemDto>;
-    } catch {
-      return [];
-    }
-    const chapters: Chapter[] = Object.values(items)
-      .filter(item => item.prd_rental_future !== 1)
-      .map(item => {
-        const isFree = item.prd_rental_free === 1 || item.prd_rental_free_buy === 1 ||
-          item.prd_rental_all_free === 1 || item.prd_rental_all_free_buy === 1;
-        const isLocked = item.prd_rental !== 1 && item.prd_rental !== 4 && !isFree;
-        const isPreview = isLocked && item.block_sample === 1;
-        const prefix = !isLocked ? '' : isPreview ? '🔒 (Preview) ' : '🔒 ';
-        const type = item.prd_rental !== 1 && isFree ? 'free' : isPreview ? 'smpl' : 'read';
-        void type;
-        return {
-          name: `${prefix}${item.prd_name}`,
-          url: `${id}#${item.prd_ser}#${type}`,
-          dateUpload: item.date_s ? Date.parse(item.date_s) : undefined,
-        };
+    const $ = this.$(await this.fetchSeriesHtml(mangaUrl));
+    const chapters: Chapter[] = [];
+
+    $('li.prd-card').each((_, element) => {
+      const card = $(element);
+      const flag = (name: string): boolean =>
+        card.find(`[data-${name}]`).first().attr(`data-${name}`) === '1';
+      const locked = !flag('free') && !flag('menfree') && !flag('read');
+      const preview = locked && flag('sml');
+      const link = card.find('a[href*="/read/?ser="]').first().attr('href') ?? '';
+
+      let ser = '';
+      try {
+        ser = new URL(this.absUrl(link)).searchParams.get('ser') ?? '';
+      } catch {
+        ser = '';
+      }
+      if (!ser) return;
+
+      const name = card.find('.prd-card__title').first().text().trim();
+      const date = card.find('time[data-unidate]').first().attr('data-unidate') ?? '';
+      const dateUpload = date ? Date.parse(date) : Number.NaN;
+
+      chapters.push({
+        name: `${locked ? (preview ? '🔒 (Preview) ' : '🔒 ') : ''}${name}`,
+        url: `${this.baseUrl}/read/?ser=${ser}${preview ? '&smpl=1' : ''}`,
+        dateUpload: Number.isNaN(dateUpload) ? undefined : dateUpload,
       });
+    });
+
     return chapters.reverse();
   }
 
   async getPageList(chapterUrl: string): Promise<Page[]> {
-    const parts = chapterUrl.split('#');
-    const prdSer = parts[parts.length - 2] || parts.pop() || '';
-    const type = parts[parts.length - 1] || 'read';
-    void type;
-    const mangaId = parts[0]?.split('/').filter(Boolean).pop() || '';
-    void mangaId;
-    let doc = await this.get(
-      `${this.baseUrl}/renta/sc/jump/viewer?type=${type}&prd_tid=9-${prdSer}&style=ch`,
-      { headers: { Cookie: this.cookies } },
-    ).then(r => this.$(r.data));
-    const refresh = doc('meta[http-equiv=refresh]').first().attr('content') || '';
-    if (refresh.includes('URL=')) {
-      const nextUrl = refresh.split('URL=')[1] || '';
-      const res = await this.get(nextUrl, { headers: { Cookie: this.cookies } });
-      doc = this.$(res.data);
-    }
-    const script = doc('script:contains("url_base2")').toArray()
-      .map(s => doc(s).html() || '')
-      .find(t => t.includes('url_base2'));
-    if (!script) throw new Error('Log in via WebView and purchase this chapter to read.');
-    const vars: Record<string, string> = {};
-    const re = /(\w+)\s*=\s*(?:parseInt\()?\"([^\"]*)\"/g;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(script)) !== null) vars[m[1]] = m[2];
-    const base = vars['url_base2'];
-    const maxPage = parseInt(vars['max_page'] || '0', 10);
-    if (!base || !maxPage) throw new Error('Log in via WebView and purchase this chapter to read.');
-    const authKey = vars['auth_key'] || '';
-    const prdSerVar = vars['prd_ser'] || '';
-    return Array.from({ length: maxPage }, (_, i) => {
-      const sep = base.includes('?') ? '&' : '?';
-      const url = `${base}/${i + 1}${sep}${authKey}#${prdSerVar}`;
-      void sep;
-      return { index: i, imageUrl: url };
+    const res = await this.get(this.absUrl(chapterUrl), {
+      headers: { Cookie: this.cookies },
     });
+    const $ = this.$(String(res.data));
+    const script = $('script').toArray()
+      .map((element) => $(element).html() ?? '')
+      .find((text) => text.includes('eKey'));
+    if (!script) return [];
+
+    const urlBase = /var url_base = "(https?:[^"]+)"/.exec(script)?.[1]?.replace(/\\\//g, '/');
+    const key = /eKey = "([0-9a-f]+)"/.exec(script)?.[1];
+    const maxPage = Number.parseInt(/max_page = parseInt\((\d+)\)/.exec(script)?.[1] ?? '0', 10);
+    if (!urlBase || !key || !maxPage) return [];
+
+    return Array.from({ length: maxPage }, (_, index) => ({
+      index,
+      imageUrl: `${urlBase}${String(index + 1).padStart(4, '0')}.bin#${key}`,
+    }));
   }
 }
