@@ -1,155 +1,175 @@
 import { BaseScraper } from '../../../engine/base';
+import { extractNextJsHtml, isJsonObject } from '../../../engine/nextjs';
 import type { Chapter, Manga, MangaStatus, Page, SearchResult } from '../../../engine/types';
 
-const API_PATH = '/api/library';
-const LANGUAGE = 'en';
+/**
+ * Transcompilation de keiyoushi `all/inkrush` (Inkwell, ex-INKRUSH).
+ *
+ * Le site a change de domaine (inkrush.site redirige vers inkwelt.xyz) et
+ * abandonne l'API JSON `/api/library` pour du Next.js App Router. Les pages
+ * catalogue sont rendues cote serveur, la liste des chapitres et les pages
+ * lecteur sont dans les payloads RSC `self.__next_f.push`.
+ */
 
-interface InkrushComic {
+interface InkwellChapter {
   id: string;
-  title: string;
-  cover?: string | null;
-  author?: string | null;
-  description?: string | null;
-  status?: string | null;
-  genre?: string[] | null;
-  themes?: string[] | null;
-  format?: string | null;
-  altTitles?: string[] | null;
-  chapters?: InkrushChapter[];
-}
-
-interface InkrushChapter {
-  id: string;
-  chapterNumber: number;
+  mangaId: string;
   name: string;
-  releaseDate?: string | null;
+  number: number;
+  scanlator?: string | null;
+  uploadedAt?: number | null;
 }
 
-interface InkrushCatalog {
-  comics?: InkrushComic[];
-  hasNextPage?: boolean;
+interface InkwellChapterList {
+  chapters: InkwellChapter[];
 }
 
-interface InkrushPages {
-  pages?: Array<{ src: string }>;
+interface InkwellReader {
+  pages: string[];
 }
 
-function parseStatus(status: string | null | undefined): MangaStatus {
-  switch (status?.toLowerCase()) {
+function parseStatus(value: string | undefined): MangaStatus {
+  switch (value?.toLowerCase()) {
     case 'ongoing':
       return 1;
     case 'completed':
       return 0;
-    case 'hiatus':
-      return 2;
     case 'cancelled':
     case 'canceled':
       return 2;
+    case 'on hiatus':
+    case 'hiatus':
+      return 3;
     default:
       return undefined;
   }
 }
 
-function parseDate(value: string | null | undefined): number | undefined {
-  if (!value) return undefined;
-  const parsed = Date.parse(value);
-  return Number.isNaN(parsed) ? undefined : parsed;
-}
-
 export class InkrushScraper extends BaseScraper {
-  readonly name = 'INKRUSH';
-  readonly baseUrl = 'https://inkrush.site';
+  readonly name = 'Inkwell';
+  readonly baseUrl = 'https://inkwelt.xyz';
   readonly lang = 'all';
 
-  private apiUrl(action: string, extra: Record<string, string> = {}): string {
-    const params = new URLSearchParams({ action, language: LANGUAGE, ...extra });
-    return `${this.baseUrl}${API_PATH}?${params.toString()}`;
+  private idFromUrl(mangaUrl: string): string {
+    const match = /(?:^|\/)(?:title|read)\/([^/?#]+)/.exec(mangaUrl)
+      ?? /#(?:title|read)\/([^/?#]+)/.exec(mangaUrl);
+    return match?.[1] ?? mangaUrl.split('/').filter(Boolean).pop() ?? '';
   }
 
-  private toManga(item: InkrushComic): Manga {
-    const genres = [item.format, ...(item.genre ?? []), ...(item.themes ?? [])]
-      .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
-    const altTitles = item.altTitles ?? [];
-    const description = [
-      item.description?.trim(),
-      altTitles.length > 0 ? `Alternative titles:\n${altTitles.map(title => `- ${title}`).join('\n')}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n\n');
-    return {
-      title: item.title,
-      url: `/#title/${item.id}`,
-      thumbnailUrl: item.cover ? this.absUrl(item.cover) : '',
-      lang: this.lang,
-      author: item.author || undefined,
-      description: description || undefined,
-      genre: [...new Set(genres)].join(', ') || undefined,
-      status: parseStatus(item.status),
-    };
-  }
-
-  private async catalog(category: string, page: number, query = ''): Promise<SearchResult> {
-    const url = this.apiUrl('catalog', {
-      q: query.trim(),
-      category,
+  private async catalog(page: number, query = '', sort?: string): Promise<SearchResult> {
+    const params = new URLSearchParams({
+      lang: 'en',
+      kind: 'all',
       page: String(page),
     });
-    const res = await this.get(url, { headers: { Accept: 'application/json' } });
-    const data = res.data as InkrushCatalog;
-    return {
-      mangas: (data.comics ?? []).map(item => this.toManga(item)),
-      hasNextPage: data.hasNextPage === true,
-    };
+    if (query.trim()) params.set('q', query.trim());
+    if (sort) params.set('sort', sort);
+
+    const res = await this.get(`/search?${params.toString()}`);
+    const $ = this.$(res.data as string);
+    const mangas: Manga[] = [];
+
+    $('article.comic-card').each((_, element) => {
+      const card = $(element);
+      const link = card.find('h3 a[href*="/title/"]').first();
+      const href = link.attr('href') ?? '';
+      const title = link.text().replace(/\s+/g, ' ').trim();
+      if (!title || !href) return;
+
+      const thumb = card.find('img').first().attr('src') ?? '';
+      mangas.push({
+        title,
+        url: this.absUrl(href),
+        thumbnailUrl: this.absUrl(thumb),
+        lang: this.lang,
+      });
+    });
+
+    const hasNextPage = $(`a[href*="page=${page + 1}"]`).length > 0;
+    return { mangas, hasNextPage };
   }
 
   async getPopular(page = 1): Promise<SearchResult> {
-    return this.catalog('popular', page);
+    return this.catalog(page);
   }
 
   async getLatest(page = 1): Promise<SearchResult> {
-    return this.catalog('latest', page);
+    return this.catalog(page, '', 'latest');
   }
 
   async getSearch(query: string, page = 1): Promise<SearchResult> {
-    return this.catalog('trending', page, query);
+    return this.catalog(page, query);
   }
 
-  private async detail(id: string): Promise<InkrushComic> {
-    const res = await this.get(this.apiUrl('detail', { id, compact: '1' }), {
-      headers: { Accept: 'application/json' },
-    });
-    return res.data as InkrushComic;
-  }
-
-  private idFromUrl(url: string): string {
-    return url.split('/').filter(Boolean).pop() ?? '';
+  private async titleHtml(mangaUrl: string): Promise<{ $: ReturnType<BaseScraper['$']>; html: string; id: string }> {
+    const id = this.idFromUrl(mangaUrl);
+    const res = await this.get(`${this.baseUrl}/title/${id}`);
+    const html = String(res.data);
+    return { $: this.$(html), html, id };
   }
 
   async getMangaDetails(mangaUrl: string): Promise<Partial<Manga>> {
-    const item = await this.detail(this.idFromUrl(mangaUrl));
-    return { ...this.toManga(item), url: mangaUrl };
+    const { $, id } = await this.titleHtml(mangaUrl);
+    const identity = $('.title-identity').first();
+
+    const badges = identity.find('span').toArray()
+      .map(element => $(element).text().replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+    const statusText = badges.find(text => text.startsWith('●'))?.replace('●', '').trim();
+    const format = badges.filter(text => !text.startsWith('●'))[1];
+
+    const credits = $('.title-details dl > div').toArray().map(element => ({
+      label: $(element).find('dt').first().text().replace(/\s+/g, ' ').trim(),
+      value: $(element).find('dd').first().text().replace(/\s+/g, ' ').trim(),
+    }));
+
+    const genres = $('.title-details ul[aria-label="Genres"] li').toArray()
+      .map(element => $(element).text().replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+
+    const thumbnail = $('.title-overview img').first().attr('src') ?? '';
+
+    return {
+      title: identity.find('h1').first().text().trim() || undefined,
+      url: `${this.baseUrl}/title/${id}`,
+      thumbnailUrl: this.absUrl(thumbnail),
+      author: credits.find(item => /^author/i.test(item.label))?.value || undefined,
+      artist: credits.find(item => /^art/i.test(item.label))?.value || undefined,
+      description: $('.title-details details p').first().text().trim() || undefined,
+      genre: [format, ...genres].filter(Boolean).join(', ') || undefined,
+      status: parseStatus(statusText),
+      lang: this.lang,
+    };
   }
 
   async getChapterList(mangaUrl: string): Promise<Chapter[]> {
-    const id = this.idFromUrl(mangaUrl);
-    const item = await this.detail(id);
-    return (item.chapters ?? []).slice().reverse().map(chapter => ({
+    const { html } = await this.titleHtml(mangaUrl);
+    const payload = extractNextJsHtml(
+      html,
+      value => isJsonObject(value) && Array.isArray(value.chapters),
+    ) as InkwellChapterList | null;
+
+    const chapters = payload?.chapters ?? [];
+    return chapters.slice().reverse().map(chapter => ({
       name: chapter.name,
-      url: `/#read/${id}/${chapter.id}`,
-      chapterNumber: chapter.chapterNumber,
-      dateUpload: parseDate(chapter.releaseDate),
+      url: `${this.baseUrl}/read/${chapter.id}`,
+      chapterNumber: Number.isFinite(chapter.number) ? chapter.number : undefined,
+      scanlator: chapter.scanlator || undefined,
+      dateUpload: chapter.uploadedAt ?? undefined,
     }));
   }
 
   async getPageList(chapterUrl: string): Promise<Page[]> {
-    const chapterId = this.idFromUrl(chapterUrl);
-    const res = await this.get(this.apiUrl('pages', { id: chapterId }), {
-      headers: { Accept: 'application/json' },
-    });
-    const data = res.data as InkrushPages;
-    return (data.pages ?? []).map((page, index) => ({
+    const id = this.idFromUrl(chapterUrl);
+    const res = await this.get(`${this.baseUrl}/read/${id}`);
+    const payload = extractNextJsHtml(
+      String(res.data),
+      value => isJsonObject(value) && Array.isArray(value.pages),
+    ) as InkwellReader | null;
+
+    return (payload?.pages ?? []).map((path, index) => ({
       index,
-      imageUrl: this.absUrl(page.src),
+      imageUrl: this.absUrl(path),
     }));
   }
 }

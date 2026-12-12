@@ -8,7 +8,8 @@ import type { Manga, Chapter, Page, SearchResult } from '../../../engine/types';
  * API `GET /ext/search/?word=…&per_page=60&page=N&sort=…` (sorts:
  * `sales_month` par défaut, `latest_release_at`), the series page is
  * `/item/<series_id>` and the reader is `/read/?ser=<prd_ser>` (the sample
- * flag adds `&smpl=1`). Requests carry the `r18=1; rbc=1002` cookies.
+ * flag adds `&smpl=1`). Requests carry the `r_gate=1; rbc=1002` cookies and
+ * `include_adult=1` so the full catalogue is returned.
  *
  * Verified upstream only: the CI runner gets the AWS WAF challenge
  * (`202`, `x-amzn-waf-action: challenge`) on every endpoint, so live
@@ -38,11 +39,12 @@ export class EbookRentaScraper extends BaseScraper {
   readonly baseUrl = 'https://www.ebookrenta.com';
   readonly lang = 'en';
 
-  private readonly cookies = 'r18=1; rbc=1002';
+  private readonly cookies = 'r_gate=1; rbc=1002';
 
   private async fetchSearch(query: string, page: number, sort: string): Promise<SearchResult> {
     const params = new URLSearchParams({
       word: query,
+      include_adult: '1',
       per_page: String(PAGE_SIZE),
       page: String(page),
       sort,
@@ -76,7 +78,7 @@ export class EbookRentaScraper extends BaseScraper {
   }
 
   async getSearch(query: string, page = 1): Promise<SearchResult> {
-    return this.fetchSearch(query.trim(), page, 'sales_month');
+    return this.fetchSearch(query.trim(), page, 'relevance');
   }
 
   private seriesId(mangaUrl: string): string {
