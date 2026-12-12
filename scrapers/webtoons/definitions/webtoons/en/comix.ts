@@ -33,6 +33,17 @@ import type { Manga, Chapter, Page, SearchResult } from '../../../engine/types';
  * hot 31/719, `url` present on every item), `/browse` 200 but 0 queries,
  * `/api/v1/manga` 403 `Missing token`, `/title/<slug>` 200 with a `detail`
  * query (title, synopsis, poster on `static.comix.to`).
+ *
+ * Upstream moved to the `.li`/`.ws`/`.st` mirrors (2026-12): `comix.to` now
+ * serves a `/user/domain-move` page. Like `Comix.kt`, we read the live mirror
+ * list from the hub (`mycomix.info`, `section[aria-labelledby=domains-title]
+ * a[href^=https://]`) and fall back to a static list when the hub is
+ * unreachable. The home catalogue is retried until one mirror responds with
+ * `initial-data`. Verified live 2026-12-10 (`curl -4`): hub 200 with the three
+ * mirrors, `comix.li/` 200, 427 ko, 8 queries, 50 trending items, title pages
+ * still expose the `detail` query. Note: the CI runner's Node TLS fingerprint
+ * is challenge-blocked (`cf-mitigated: challenge`), so runtime verification is
+ * deferred to a local/VPN recheck.
  */
 
 interface ComixPoster {
@@ -86,15 +97,49 @@ function posterUrl(baseUrl: string, poster: ComixPoster | null | undefined): str
 }
 
 export class ComixScraper extends BaseScraper {
+  private static readonly HUB_URL = 'https://mycomix.info/';
+
+  private static readonly MIRRORS = [
+    'https://comix.li',
+    'https://comix.ws',
+    'https://comix.st',
+  ];
+
   readonly name = 'Comix';
-  readonly baseUrl = 'https://comix.to';
+  readonly baseUrl = 'https://comix.li';
   readonly lang = 'en';
+
+  private activeBaseUrl = ComixScraper.MIRRORS[0];
+
+  private mirrorCache: string[] | null = null;
+
+  private async mirrorUrls(): Promise<string[]> {
+    if (this.mirrorCache) return this.mirrorCache;
+    try {
+      const res = await this.get(ComixScraper.HUB_URL);
+      const $ = this.$(String(res.data));
+      const mirrors = $('section[aria-labelledby=domains-title] a[href^="https://"]')
+        .toArray()
+        .map((element) => $(element).attr('href') ?? '')
+        .filter(Boolean);
+      if (mirrors.length > 0) {
+        this.mirrorCache = mirrors;
+        return mirrors;
+      }
+    } catch {
+      // Hub unreachable or challenged: use the known mirrors.
+    }
+    this.mirrorCache = ComixScraper.MIRRORS;
+    return this.mirrorCache;
+  }
 
   private toManga(item: ComixItem): Manga {
     return {
       title: item.title,
-      url: item.url ?? `/${item.hid}`,
-      thumbnailUrl: posterUrl(this.baseUrl, item.poster),
+      url: item.url
+        ? new URL(item.url, this.activeBaseUrl).toString()
+        : `${this.activeBaseUrl}/${item.hid}`,
+      thumbnailUrl: posterUrl(this.activeBaseUrl, item.poster),
       lang: this.lang,
     };
   }
@@ -109,8 +154,20 @@ export class ComixScraper extends BaseScraper {
   }
 
   private async fetchHome(): Promise<Record<string, unknown>> {
-    const res = await this.get('/');
-    return extractInitialData(res.data as string).queries;
+    let lastError: unknown;
+    for (const base of await this.mirrorUrls()) {
+      try {
+        const res = await this.get(`${base}/`);
+        const queries = extractInitialData(res.data as string).queries;
+        this.activeBaseUrl = base;
+        return queries;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError instanceof Error
+      ? lastError
+      : new Error('No Comix mirror returned initial data');
   }
 
   async getPopular(): Promise<SearchResult> {
@@ -161,7 +218,7 @@ export class ComixScraper extends BaseScraper {
     return {
       title: detail.title,
       url: mangaUrl,
-      thumbnailUrl: posterUrl(this.baseUrl, detail.poster),
+      thumbnailUrl: posterUrl(this.activeBaseUrl, detail.poster),
       description: detail.synopsis ?? undefined,
       author: detail.authors?.map((a) => a.title).join(', ') || undefined,
       artist: detail.artists?.map((a) => a.title).join(', ') || undefined,
