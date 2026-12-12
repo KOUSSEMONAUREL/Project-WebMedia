@@ -1,16 +1,29 @@
 import { BaseScraper } from '../../../engine/base';
 import type { Chapter, Manga, Page, SearchResult } from '../../../engine/types';
 
-interface MangaBoltListResponse {
-  mangas: MangaBoltManga[];
-  next_page_url?: string | null;
-}
-
-interface MangaBoltManga {
-  name: string;
-  slug: string;
-  image_url?: string | null;
-}
+/**
+ * Transcompilation of keiyoushi `en/mangabolt` (MangaBolt.kt), catalogue,
+ * series page and chapters.
+ *
+ * Upstream dropped the JSON API (`/manga-list/?page=N` now 404s,
+ * `{"message":"The route manga-list could not be found."}`) for the server
+ * rendered `/search` page (2026-12):
+ * - Popular: `/search?page=N`; Latest: `/search?sort=updated&page=N`;
+ *   Search: `/search?q=<query>&page=N`.
+ * - Cards: `article.series-card` → `h3 a`, cover `.cover-link img`.
+ * - Details: `section.series-overview` (`h1`, `.series-cover img`,
+ *   `.series-description`, `.genre-list a`, `.series-facts dt Status`).
+ * - Chapters: series page `?chapters=all` →
+ *   `ol[data-full-chapters] li[data-chapter-entry] > a`
+ *   (`.chapter-row-copy`, `time[datetime]`).
+ * - Pages: `[data-reader-stage] [data-page-slot] img`.
+ *
+ * Verified live 2026-12-10 (`curl -4`): `/search?page=1` 200 with 24 cards,
+ * `a[rel=next]` present, series page `?chapters=all` renders 26 chapters.
+ * Note: the CI runner's Node TLS fingerprint is challenge-blocked
+ * (`cf-mitigated: challenge`), so runtime verification is deferred to a
+ * local/VPN recheck.
+ */
 
 export class MangaBoltScraper extends BaseScraper {
   readonly name = 'MangaBolt';
@@ -18,101 +31,122 @@ export class MangaBoltScraper extends BaseScraper {
   readonly lang = 'en';
 
   async getPopular(page = 1): Promise<SearchResult> {
-    return this.getMangaList(page, '');
+    return this.getMangaList(page, '', []);
+  }
+
+  async getLatest(page = 1): Promise<SearchResult> {
+    return this.getMangaList(page, '', [['sort', 'updated']]);
   }
 
   async getSearch(query: string, page = 1): Promise<SearchResult> {
-    return this.getMangaList(page, query.trim());
+    return this.getMangaList(page, query.trim(), []);
   }
 
-  private async getMangaList(page: number, query: string): Promise<SearchResult> {
-    let url = `${this.baseUrl}/manga-list/?page=${page}`;
-    if (query) url += `&search=${encodeURIComponent(query)}`;
-    url += '&_=/';
-    const response = await this.get(url, {
-      headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' },
-    });
-    const data = response.data as MangaBoltListResponse;
-    const mangas: Manga[] = (data.mangas ?? []).map((m) => ({
-      url: `/manga/${m.slug}/`,
-      title: m.name,
-      thumbnailUrl: m.image_url ?? '',
-      lang: this.lang,
-    }));
-    return { mangas, hasNextPage: data.next_page_url != null };
-  }
+  private async getMangaList(
+    page: number,
+    query: string,
+    params: Array<[string, string]>,
+  ): Promise<SearchResult> {
+    const search = new URLSearchParams();
+    if (query) search.set('q', query);
+    for (const [key, value] of params) {
+      if (value) search.set(key, value);
+    }
+    search.set('page', String(page));
 
-  async getLatest(): Promise<SearchResult> {
-    const response = await this.get(`${this.baseUrl}/latest`);
-    const $ = this.$(response.data as string);
-    const seen = new Set<string>();
-    const mangas: Manga[] = [];
-    $('div.bg-bg-secondary:has(a[href*="/chapter/"])').each((_, el) => {
-      const $el = $(el);
-      const link = $el.find('a[href*="/chapter/"]').first().attr('href') ?? '';
-      const slug = link.split('/chapter/')[1]?.split('-chapter-')[0] ?? '';
-      if (!slug) return;
-      const title = ($el.find('.font-bold').text().split('Chapter')[0] ?? '').trim();
-      if (!title) return;
-      const url = `/manga/${slug}/`;
-      if (seen.has(url)) return;
-      seen.add(url);
-      mangas.push({
-        url,
-        title,
-        thumbnailUrl: this.absUrl($el.find('img').first().attr('src') ?? ''),
-        lang: this.lang,
-      });
-    });
-    return { mangas, hasNextPage: false };
+    const res = await this.get(`${this.baseUrl}/search?${search.toString()}`);
+    const $ = this.$(String(res.data));
+    const mangas: Manga[] = $('article.series-card h3 a').toArray()
+      .map((element) => {
+        const link = $(element);
+        const href = (link.attr('href') ?? '').trim();
+        const image = link.closest('article').find('.cover-link img').first().attr('src') ?? '';
+        return {
+          title: link.text().trim(),
+          url: this.absUrl(href),
+          thumbnailUrl: image ? this.absUrl(image) : '',
+          lang: this.lang,
+        };
+      })
+      .filter((manga) => manga.title && manga.url);
+
+    return {
+      mangas,
+      hasNextPage: $('.pagination a[rel=next]').length > 0,
+    };
   }
 
   async getMangaDetails(mangaUrl: string): Promise<Partial<Manga>> {
-    const response = await this.get(mangaUrl);
-    const $ = this.$(response.data as string);
-    const title = $('#main-content h1').first().text().trim();
-    if (!title) throw new Error('Missing title');
+    const url = this.absUrl(mangaUrl);
+    const res = await this.get(url);
+    const $ = this.$(String(res.data));
+    const overview = $('section.series-overview').first();
+
+    const title = overview.find('h1').first().text().trim();
+    const thumbnail = overview.find('.series-cover img').first().attr('src') ?? '';
+    const description = overview.find('.series-description').first().text().trim() || undefined;
+    const genre = overview.find('.genre-list a').toArray()
+      .map((element) => $(element).text().trim())
+      .filter(Boolean)
+      .join(', ') || undefined;
+
+    const statusText = overview.find('.series-facts dt:contains(Status) + dd')
+      .first()
+      .text()
+      .trim()
+      .toLowerCase();
+    const status: Manga['status'] = statusText === 'publishing' || statusText === 'ongoing'
+      ? 1
+      : statusText === 'finished' || statusText === 'completed'
+        ? 0
+        : statusText === 'on hiatus'
+          ? 3
+          : statusText === 'discontinued' || statusText === 'cancelled'
+            ? 2
+            : undefined;
+
     return {
-      title,
-      description: $('div.bg-bg-secondary div.px-6 div.flex-col div.text-text-muted').text().trim() || undefined,
-      thumbnailUrl: this.absUrl($('div.flex img').first().attr('src') ?? ''),
+      title: title || undefined,
+      url,
+      thumbnailUrl: thumbnail ? this.absUrl(thumbnail) : undefined,
+      description,
+      genre,
+      status,
+      lang: this.lang,
     };
   }
 
   async getChapterList(mangaUrl: string): Promise<Chapter[]> {
-    const response = await this.get(mangaUrl);
-    const $ = this.$(response.data as string);
-    const chapters: Chapter[] = [];
-    $('div.w-full div.bg-bg-secondary:has(div.grid)').each((_, el) => {
-      const $el = $(el);
-      const link = $el.find('div.grid a').first();
-      if (link.length === 0) return;
-      let chName = link.text();
-      const secondary = (link.parent().find('.text-xs').first().text() ?? '').trim();
-      if (secondary && secondary.toLowerCase() !== 'read') {
-        chName += ` - ${secondary}`;
-      }
-      const url = this.absUrl(link.attr('href') ?? '');
-      if (!url) return;
-      chapters.push({ name: chName, url });
+    const res = await this.get(this.absUrl(mangaUrl), {
+      params: { chapters: 'all' },
     });
+    const $ = this.$(String(res.data));
+    const chapters: Chapter[] = [];
+
+    $('ol[data-full-chapters] li[data-chapter-entry] > a').each((_, element) => {
+      const link = $(element);
+      const href = (link.attr('href') ?? '').trim();
+      if (!href) return;
+      const date = link.find('time').first().attr('datetime') ?? '';
+      const dateUpload = date ? Date.parse(date) : Number.NaN;
+      chapters.push({
+        name: link.find('.chapter-row-copy').text().trim() || link.text().trim(),
+        url: this.absUrl(href),
+        dateUpload: Number.isNaN(dateUpload) ? undefined : dateUpload,
+      });
+    });
+
     return chapters;
   }
 
   async getPageList(chapterUrl: string): Promise<Page[]> {
-    const response = await this.get(chapterUrl);
-    const $ = this.$(response.data as string);
-    const seen = new Set<string>();
-    const urls: string[] = [];
-    $('.js-pages-container img.js-page').each((_, el) => {
-      const $img = $(el);
-      if ($img.parents('noscript').length > 0) return;
-      const raw = $img.is('[data-src]') ? ($img.attr('data-src') ?? '') : ($img.attr('src') ?? '');
-      const url = this.absUrl(raw);
-      if (!url || url.includes('data:image') || seen.has(url)) return;
-      seen.add(url);
-      urls.push(url);
-    });
-    return urls.map((imageUrl, index) => ({ imageUrl, index }));
+    const res = await this.get(this.absUrl(chapterUrl));
+    const $ = this.$(String(res.data));
+    return $('[data-reader-stage] [data-page-slot] img').toArray()
+      .map((element, index) => ({
+        index,
+        imageUrl: this.absUrl($(element).attr('src') ?? ''),
+      }))
+      .filter((page) => page.imageUrl);
   }
 }
