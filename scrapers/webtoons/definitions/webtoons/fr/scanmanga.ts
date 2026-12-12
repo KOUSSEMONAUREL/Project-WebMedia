@@ -1,41 +1,106 @@
-import { BaseScraper } from '../../../engine/base';
+import { BaseScraper, requestAbortStorage } from '../../../engine/base';
 import type { Manga, Chapter, Page, SearchResult } from '../../../engine/types';
 
 /**
  * Port de https://www.scan-manga.com — webtoons et novels.
  *
- * Aucune source upstream ne reference ce site : l'issue #419 le liste en
- * "NOUVELLE upstream - Site web", donc il n'y a pas de `.kt` a transcrire.
+ * Upstream Keiyoushi `fr/scanmanga` existe depuis le 11/12/2026. Ce port suit
+ * son decoupage : TOP desktop pour `getPopular`, accueil pour `getLatest`,
+ * filtrage local pour la recherche (l'API de recherche rapide `bqj` ne renvoie
+ * pas de resultats en pur HTTP).
  *
- * L'issue donne `m.scan-manga.com`, qui n'est qu'une redirection `302` vers
- * `www.scan-manga.com`. On vise donc directement le domaine canonique : suivre la
- * redirection marche aussi, mais `baseUrl` doit rester le domaine final, sinon les
- * URL produites porteraient deux redirections et `player_host` serait `m.scan-manga.com`
- * au lieu du vrai serveur.
+ * `m.scan-manga.com` n'est qu'une redirection `302` vers `www.scan-manga.com` :
+ * on vise directement le domaine canonique, sinon `player_host` serait le
+ * sous-domaine mobile au lieu du vrai serveur.
  *
  * Format d'URL : `https://www.scan-manga.com/<id>/<Titre-Kebab>.html`, ou
  * `<id>-<autre-id>` quand la serie a ete fusionnee.
  *
- * Limite cote chapitres, mesuree et documentee : la liste des chapitres d'une fiche
- * n'est pas dans le HTML servi (27 ko de texte, tous des declarations CSS, et zéro
- * occurrence de « chapter »). Elle est injectee en JavaScript. Sans effet ici, la
- * pipeline n'ingere que l'URL de la serie pour `type === 'webtoon'`.
+ * Limite cote chapitres : la fiche serie expose ses chapitres en HTML, mais le
+ * lecteur `/lecture-en-ligne/...` renvoie un Cloudflare challenge interactif.
+ * `getChapterList` reste donc vide volontairement : la pipeline n'ingere que
+ * l'URL de la serie pour `type === 'webtoon'`, et un appel `getPageList`
+ * echouerait de toute facon.
  *
- * Limite de debit, mesuree : le site renvoie `403` sur une salve de requetes. Trois
- * appels consecutifs a 25 s d'intervalle rendent `200` avec 15 series chacun, mais
- * une dixieme requete enchainee peut tomber. Comme `comikey` et `webnex`, un
- * diagnostic parallele produit un faux echec : il faut espaceer les appels.
+ * Limite de debit, mesuree : le site renvoie `403` sur une salve de requetes.
+ * Axios est bloque par le filtrage TLS meme avec les bons entetes ; on utilise
+ * donc `fetch` (undici), qui passe, avec un retry sur 403.
  */
 
 type CheerioQuery = ReturnType<BaseScraper['$']>;
 type CheerioInput = Parameters<CheerioQuery>[0];
 
-const CATALOGUE_PATH = '/?home';
+const TOP_PATH = '/TOP-Manga-Webtoon-47.html';
+const HOME_PATH = '/';
 
 export class ScanMangaScraper extends BaseScraper {
   readonly name = 'Scan-Manga';
   readonly baseUrl = 'https://www.scan-manga.com';
   readonly lang = 'fr';
+
+  private topCache?: { at: number; mangas: Manga[] };
+
+  /**
+   * Axios est bloque par le filtrage TLS du site (403), alors que `fetch`
+   * (undici) passe avec les memes entetes. On garde donc fetch pour ce scraper.
+   */
+  private async fetchHtml(path: string): Promise<string> {
+    const url = this.absUrl(path);
+    const response = await fetch(url, {
+      redirect: 'follow',
+      signal: requestAbortStorage.getStore(),
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+        'Accept-Language': 'fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7',
+        Referer: `${this.baseUrl}/`,
+      },
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.text();
+  }
+
+  private async fetchWithRetry(path: string): Promise<string> {
+    try {
+      return await this.fetchHtml(path);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/HTTP 403/.test(message)) throw error;
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      return this.fetchHtml(path);
+    }
+  }
+
+  /** Top desktop : <div id="liste_series"><div class="image_manga"><a><img title=...></a></div></div> */
+  private parseTop(html: string): Manga[] {
+    const $ = this.$(html);
+    const mangas: Manga[] = [];
+
+    $('#liste_series div.image_manga a[href]').each((_i, element) => {
+      const $link = $(element);
+      const $img = $link.find('img').first();
+      const title = ($img.attr('title') ?? $link.text()).replace(/\s+/g, ' ').trim();
+      const href = $link.attr('href') ?? '';
+      if (!title || !href) return;
+
+      mangas.push({
+        title,
+        url: this.absUrl(href),
+        thumbnailUrl: this.absUrl($img.attr('data-original') ?? $img.attr('src') ?? ''),
+        lang: this.lang,
+      });
+    });
+
+    return mangas;
+  }
+
+  private async topMangas(): Promise<Manga[]> {
+    if (this.topCache && Date.now() - this.topCache.at < 60_000) return this.topCache.mangas;
+    const html = await this.fetchWithRetry(TOP_PATH);
+    const mangas = this.parseTop(html);
+    this.topCache = { at: Date.now(), mangas };
+    return mangas;
+  }
 
   /** Catalogue : <a href="https://www.scan-manga.com/17166/Titre.html" class="nom_manga ..."> */
   private parseCatalog(html: string): Manga[] {
@@ -65,18 +130,18 @@ export class ScanMangaScraper extends BaseScraper {
   }
 
   async getPopular(): Promise<SearchResult> {
-    const res = await this.get(CATALOGUE_PATH);
-    return { mangas: this.parseCatalog(res.data as string), hasNextPage: false };
+    return { mangas: await this.topMangas(), hasNextPage: false };
   }
 
+  /** Dernieres publications : la page d'accueil expose 100 series. */
   async getLatest(): Promise<SearchResult> {
-    return this.getPopular();
+    const html = await this.fetchWithRetry(HOME_PATH);
+    return { mangas: this.parseCatalog(html), hasNextPage: false };
   }
 
-  /** Pas de recherche serveur exposee : on filtre le catalogue, 210 series suffisent. */
+  /** Pas de recherche serveur fiable : on filtre le top, deja en cache si possible. */
   async getSearch(query: string): Promise<SearchResult> {
-    const res = await this.get(CATALOGUE_PATH);
-    const all = this.parseCatalog(res.data as string);
+    const all = await this.topMangas();
     const needle = query.trim().toLowerCase();
     if (!needle) return { mangas: all, hasNextPage: false };
     return {
@@ -86,8 +151,8 @@ export class ScanMangaScraper extends BaseScraper {
   }
 
   async getMangaDetails(mangaUrl: string): Promise<Partial<Manga>> {
-    const res = await this.get(this.absUrl(mangaUrl));
-    const $ = this.$(res.data as string);
+    const html = await this.fetchWithRetry(mangaUrl);
+    const $ = this.$(html);
     // Le <title> se termine par « | Scan-Manga ».
     const title = $('title').first().text().replace(/\s*\|\s*Scan-Manga\s*$/i, '').trim();
 
@@ -114,38 +179,16 @@ export class ScanMangaScraper extends BaseScraper {
   }
 
   /**
-   * La liste des chapitres n'est pas servie en HTML (voir la note de portabilite en
-   * tete de fichier). On tente neanmoins les liens de chapitre presents, pour rester
-   * correct le jour ou le site les rendrait cote serveur, et on renvoie sinon une
-   * liste vide : c'est ce que la pipeline attend pour un `webtoon`, qui n'ingere que
-   * l'URL de la serie.
+   * Liste vide volontaire : les chapitres sont en HTML, mais le lecteur est
+   * bloque par un Cloudflare challenge interactif (voir la note en tete).
    */
-  async getChapterList(mangaUrl: string): Promise<Chapter[]> {
-    const res = await this.get(this.absUrl(mangaUrl));
-    const $ = this.$(res.data as string);
-    const chapters: Chapter[] = [];
-    const seen = new Set<string>();
-
-    $('a[href*="/chapitre"], a[href*="/chapter-"], li.chapter a[href]').each((index, element) => {
-      const $el = $(element);
-      const href = $el.attr('href') ?? '';
-      if (!href || seen.has(href)) return;
-      seen.add(href);
-      const name = $el.text().replace(/\s+/g, ' ').trim() || `Chapitre ${index + 1}`;
-      const num = Number.parseFloat(/(\d+(?:\.\d+)?)/.exec(name)?.[0] ?? '');
-      chapters.push({
-        name,
-        url: href.replace(this.absUrl('/'), '/'),
-        chapterNumber: Number.isFinite(num) ? num : undefined,
-      });
-    });
-
-    return chapters.sort((a, b) => (a.chapterNumber ?? 0) - (b.chapterNumber ?? 0));
+  async getChapterList(_mangaUrl: string): Promise<Chapter[]> {
+    return [];
   }
 
   async getPageList(chapterUrl: string): Promise<Page[]> {
-    const res = await this.get(this.absUrl(chapterUrl));
-    const $ = this.$(res.data as string);
+    const html = await this.fetchWithRetry(chapterUrl);
+    const $ = this.$(html);
     const pages: Page[] = [];
 
     $('img').each((_i, element) => {

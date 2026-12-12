@@ -466,13 +466,16 @@ concatenation (`"/" + segment`) que le HTML seul ne montre pas.
 le HTML. La racine `/` ne sert que 7 liens de navigation, c'est `/porncomic/` qui porte le
 catalogue.
 
-### `fr/scanmanga` (`m.scan-manga.com`) — protégé Cloudflare Challenge (07/11/2026)
+### `fr/scanmanga` (`m.scan-manga.com`) — lecteur protégé Cloudflare (mise à jour 12/12/2026)
 
-`m.scan-manga.com` fait une `302` vers `www.scan-manga.com`. Le site a déployé un
-Cloudflare Managed Challenge (`cf_chl_opt` / HTTP 403) bloquant le scraping HTML sans
-solveur navigateur/headless. Upstream Keiyoushi utilise un déchiffrement Kotlin `LelCall`.
-Inutilisable en pur HTTP/fetch. Condition de revivification : désactivation du challenge Cloudflare
-ou solveur headless côté scraper.
+`m.scan-manga.com` fait une `302` vers `www.scan-manga.com`. Le TOP
+(`/TOP-Manga-Webtoon-47.html`) et la page d'accueil passent avec `fetch` (undici) et
+donnent 100 séries ; les fiches série exposent leurs chapitres en HTML. En revanche le
+lecteur `/lecture-en-ligne/...` renvoie un Cloudflare Managed Challenge interactif
+(`cf_chl_opt` / HTTP 403), et Axios est bloqué par le filtrage TLS même sur le TOP.
+Upstream Keiyoushi utilise une WebView + déchiffrement Kotlin `LelCall` pour les pages.
+Le scraper reste donc catalogue/fiches seulement, sans chapitres ni pages. Condition de
+revivification : désactivation du challenge Cloudflare ou solveur headless côté scraper.
 
 ### `en/kitsunedawn` (`kitsunedawn.com`) — candidat `BUILD`, avec une reserve
 
