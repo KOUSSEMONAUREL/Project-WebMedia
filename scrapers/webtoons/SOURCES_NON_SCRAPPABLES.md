@@ -865,6 +865,27 @@ Sondé les **2026-11-29 et 2026-11-30** en IPv4 (`curl -4`), UA navigateur Chrom
 | `all/hotcomics` | `hotcomics.io` | UNKNOWN | L'upstream a déplacé `en/hotcomics` vers `all/hotcomics`. `GET /en/ranking` → **403**, **5 593 o**, `<title>Just a moment...</title>` ; `GET /en/new` → **403**, **5 581 o**, même défi Cloudflare. `LIVE_UNVERIFIED: CI challenge`, `LOCAL_RECHECK: VPNGate` | Un `GET` sans navigateur rend le catalogue `/en/ranking` ou `/en/new` |
 | `en/manganelo` | `www.saiyanmanga.com/manga/asha-of-the-borderlands` | UNKNOWN | `www3.saiyanmanga.com` ne résout plus (NXDOMAIN), mais `GET https://www.saiyanmanga.com/` → **200**, **480 195 o**, **104** liens `/manga/...` : le catalogue est vivant. La fiche `/manga/asha-of-the-borderlands` → **403**, **5 742 o**, `<title>Just a moment...</title>`, `server: cloudflare`. `LIVE_UNVERIFIED: CI challenge`, `LOCAL_RECHECK: VPNGate` | La fiche `/manga/<slug>` est servie sans défi Cloudflare depuis la CI |
 
+## Cycle du 2026-12-12 (issue #786) : 19 nouvelles sources, 9 ports et 10 verdicts
+
+Sondé le **2026-12-12** en IPv4 (`curl -4`), UA navigateur, sans tunnel. Les neuf
+sources portables du delta ont été implémentées et validées par le gate local :
+`all/mangaforfree`, `all/zealplane`, `en/allporncomic`, `en/manhwalike`,
+`en/octopusmanga`, `en/pornhwame`, `en/yaoihub`, `fr/blossomscans` et
+`fr/mangascantrad`. Les dix sources ci-dessous restent hors périmètre.
+
+| Extension | Domaine upstream | Verdict | Preuve | Condition de revivification |
+|---|---|---|---|---|
+| `all/danbooru` | `danbooru.donmai.us` | IGNORE | `GET /` → **200**, **12 058 o**. Image board organisé par posts et tags, sans catalogue de séries avec chapitres | n/a, nature du site incompatible |
+| `all/seanime` | `http://127.0.0.1:43211` | IGNORE | L'upstream cible un serveur Seanime auto-hébergé sur la boucle locale, pas un site public. Aucune URL distante à porter | n/a, dépend d'une instance locale configurée par l'utilisateur |
+| `all/zazhimi` | `www.zazhimi.net` | IGNORE | `GET /` → **200**, **233 078 o**, `<title>我是Zazhimi–潮流娱乐自媒体</title>`. Magazines de mode et divertissement, pas des mangas | n/a, nature du site incompatible |
+| `all/cloudinsect` | `cloudinsect.com` | IGNORE | `GET /` → **200**, **57 390 o**, `<title>云虫 阅读目录</title>`. L'upstream n'expose qu'une seule oeuvre de WLOP, sans catalogue de séries | n/a, source mono-oeuvre |
+| `all/onepiecefans` | `one-piece-fans2.com` | IGNORE | `GET /` → **200**, **662 o**. L'upstream ne liste que des variantes de fan-trad de One Piece, pas un catalogue multi-séries | n/a, source mono-série |
+| `en/irovedout` | `www.irovedout.com` | IGNORE | `GET /` → **200**, **6 715 o**. Webcomic unique d'Alexis Flower, sans catalogue | n/a, source mono-oeuvre |
+| `all/manhwadashraw` | `manhwa-raw.com` | UNKNOWN | `GET /` → **403**, **4 812 o**, `<title>Just a moment...</title>`, `cf-mitigated: challenge`, `server: cloudflare`. `LIVE_UNVERIFIED: CI challenge`, `LOCAL_RECHECK: VPNGate` | Un `GET` sans navigateur rend le catalogue depuis la CI |
+| `en/ero18x` | `ero18x.com` | UNKNOWN | `GET /` → **403**, **4 799 o**, `<title>Just a moment...</title>`, `cf-mitigated: challenge`, `server: cloudflare`. `LIVE_UNVERIFIED: CI challenge`, `LOCAL_RECHECK: VPNGate` | Un `GET` sans navigateur rend le catalogue depuis la CI |
+| `en/kaizenscan` | `kaizenscan.com` | UNKNOWN | `GET /` → **403**, **4 808 o**, `<title>Just a moment...</title>`, `cf-mitigated: challenge`, `server: cloudflare`. `LIVE_UNVERIFIED: CI challenge`, `LOCAL_RECHECK: VPNGate` | Un `GET` sans navigateur rend le catalogue depuis la CI |
+| `en/alphamanga` | `www.alpha-manga.com` | UNKNOWN | `GET /manga/search.json?query=&page=1` → **202**, **0 o**, `x-amzn-waf-action: challenge`, `server: CloudFront`. La page HTML répond **200**, mais l'API de catalogue est bloquée par AWS WAF. `LIVE_UNVERIFIED: CI challenge`, `LOCAL_RECHECK: VPNGate` | L'API `search.json` répond en JSON sans challenge AWS WAF depuis la CI |
+
 ## Maintenance
 
 Ce registre est **modifié uniquement par les agents, et uniquement via PR** — jamais en
