@@ -22,11 +22,11 @@
     "fast-xml-parser": "^5.12.1",
     "node-cron": "^4.6.0",
     "pg": "^8.23.1",
-    "postgres": "^4.2.0",
+    "postgres": "^4.3.0",
     "tsx": "^4.23.15"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/node-cron": "^4.6.0",
     "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.31.11",
