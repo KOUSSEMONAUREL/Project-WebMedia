@@ -886,6 +886,38 @@ sources portables du delta ont été implémentées et validées par le gate loc
 | `en/kaizenscan` | `kaizenscan.com` | UNKNOWN | `GET /` → **403**, **4 808 o**, `<title>Just a moment...</title>`, `cf-mitigated: challenge`, `server: cloudflare`. `LIVE_UNVERIFIED: CI challenge`, `LOCAL_RECHECK: VPNGate` | Un `GET` sans navigateur rend le catalogue depuis la CI |
 | `en/alphamanga` | `www.alpha-manga.com` | UNKNOWN | `GET /manga/search.json?query=&page=1` → **202**, **0 o**, `x-amzn-waf-action: challenge`, `server: CloudFront`. La page HTML répond **200**, mais l'API de catalogue est bloquée par AWS WAF. `LIVE_UNVERIFIED: CI challenge`, `LOCAL_RECHECK: VPNGate` | L'API `search.json` répond en JSON sans challenge AWS WAF depuis la CI |
 
+## Cycle du 2026-12-16 (issue #795) : 19 nouvelles sources portées, 16 verdicts et 3 ports en attente
+
+Sondé le **2026-12-16** en IPv4 (`curl -4`), UA navigateur Chrome, sans tunnel. Les
+dix-neuf sources portables du delta #795 ont été implémentées et validées par le gate
+local : `en/lagoonscans`, `all/d9comics`, `all/doujiva`, `all/simplyhentai`,
+`all/susunova`, `all/yaoihavenreborn`, `fr/rimuscans`, `fr/mangasoriginesfr`,
+`all/hentaipaw`, `all/swordmangas`, `en/aethonwebcomics`, `all/sexkomix2`,
+`all/kusowanka`, `all/fourkhd`, `all/galleryepic`, `all/gaoqingpao`, `all/naisho`,
+`all/leagueoflegends` (locale `en`) et `all/pixiv` (locale `en`). Les ports `all/v2ph`, `all/sxypix` et `all/mitaku`
+sont écrits mais restent en attente de validation (challenge Cloudflare / `451`) et ne
+reçoivent donc pas de verdict définitif dans ce cycle. Les seize sources ci-dessous
+restent hors périmètre.
+
+| Extension | Domaine upstream | Verdict | Preuve | Condition de revivification |
+|---|---|---|---|---|
+| `all/bookorbit` | `http://127.0.0.1:3000` | IGNORE | `build.gradle.kts` déclare `custom("http://127.0.0.1:3000")` : serveur auto-hébergé sur la boucle locale, aucune URL publique | n/a, instance locale configurée par l'utilisateur |
+| `all/networkshare` | `smb://127.0.0.1` | IGNORE | Trois sources upstream pointent vers `smb://127.0.0.1` ; partages SMB locaux et lecture EPUB/CBZ, sans site public | n/a, dépend d'un partage réseau local |
+| `all/lanraragi` | `http://127.0.0.1:3000` | IGNORE | Deux sources upstream ciblent `http://127.0.0.1:3000` ; serveur d'archives auto-hébergé avec API key, pas de catalogue public | n/a, instance locale configurée par l'utilisateur |
+| `all/stashapp` | `http://localhost:9999` | IGNORE | `build.gradle.kts` cible `custom("http://localhost:9999")` ; médiathèque locale interrogée en GraphQL, pas de catalogue public | n/a, instance locale configurée par l'utilisateur |
+| `all/vinnieVeritas` | `ccc.vinnieveritas.com` | IGNORE | Upstream mono-oeuvre : `getPopularMangaList` retourne une seule fiche « CCC: The city of opportunities », recherche vide et latest non supporté | n/a, source mono-oeuvre |
+| `all/dlsite` | `www.dlsite.com` | IGNORE | Boutique payante : la lecture des oeuvres achetées passe par la bibliothèque du compte (`ownedWorknos`, `LOGIN_MESSAGE`), et les pages Play sont brouillées par tuiles (`PlayInterceptor`). `GET /` → **200**, **206 112 o** | Un catalogue et des pages lisibles librement sans compte ni déchiffrement d'image natif |
+| `all/mangaup` | `global.manga-up.com` | IGNORE | `GET /` → **200**, **228 996 o**, `<title>Manga UP!</title>`. Upstream exige un `secret` obtenu par WebView (`runWebView`), refuse la lecture sans achat (`purchase this chapter`), et déchiffre les images en AES-CBC côté client (`ImageInterceptor`) | Des pages servies directement, sans secret WebView, achat ni déchiffrement côté client |
+| `all/honeytoon` | `honeytoon.com` | IGNORE | `GET /` → **200**, **437 212 o**, `<title>HoneyToon - Read Comics Online: Manga &amp; Manhwa Comics</title>`. Les pages scannées arrivent en `application/octet-stream` avec en-tête `X-Part-Sizes` et sont réassemblées en Bitmap par `ScrambledImageInterceptor` (6 langues) | Des pages servies en images standards, sans réassemblage d'octets côté client |
+| `all/comicomoe` | `comicomoe.com` | IGNORE | Upstream (40 langues) applique `CuuTruyenDescrambler` : strips d'image entrelacés, XOR sur `drmData` et reconstruction en canvas Android | Des pages non brouillées ou un descrambler fourni côté serveur |
+| `all/gocomics` | `www.gocomics.com` | UNKNOWN | `GET /` → **403**, **6 324 o**, `<title>We'll Be Right Back</title>` (page de maintenance Cloudflare-like), même avec le header `RSC: 1` de l'upstream. `LIVE_UNVERIFIED: CI challenge`, `LOCAL_RECHECK: VPNGate` | Le catalogue `/` et une fiche accessible sans la page « We'll Be Right Back » depuis la CI |
+| `all/luscious` | `www.luscious.net` | UNKNOWN | `curl -4 https://www.luscious.net/` → TLS reset (`curl: (35) Recv failure: Connexion ré-initialisée par le correspondant`) ; l'API GraphQL `/graphql/nobatch/` se réinitialise aussi. `LIVE_UNVERIFIED: transport`, `LOCAL_RECHECK: VPNGate` | L'API GraphQL ou la page publique répond sans reset TLS depuis la CI |
+| `all/myreadingmanga` | `myreadingmanga.info` | UNKNOWN | `curl -4 https://myreadingmanga.info/` → TLS reset (`curl: (35) Recv failure: Connexion ré-initialisée par le correspondant`) ; sonde antérieure : **403** Cloudflare. `LIVE_UNVERIFIED: transport`, `LOCAL_RECHECK: VPNGate` | Le catalogue répond sans reset TLS ni challenge Cloudflare depuis la CI |
+| `all/yabai` | `yabai.si` | UNKNOWN | `GET /` → **403**, **902 o**, `<title>DDoS-Guard</title>`, script `/.well-known/ddos-guard/js-challenge/index.js` et interceptor DDoS-Guard dans l'upstream. `LIVE_UNVERIFIED: CI challenge`, `LOCAL_RECHECK: VPNGate` | Le catalogue est servi sans challenge DDoS-Guard depuis la CI |
+| `all/rule34` | `rule34.xxx` | UNKNOWN | `curl -4 https://rule34.xxx/` → TLS reset (`curl: (35)`) ; sonde antérieure : **403** avec CAPTCHA. `LIVE_UNVERIFIED: transport`, `LOCAL_RECHECK: VPNGate` | L'API ou le catalogue répond sans reset TLS ni CAPTCHA depuis la CI |
+| `all/yaoime` | `yaoi.me` | UNKNOWN | `GET /browse?langs=en&sort=popular&dir=desc` → **403**, **5 394 o**, `<title>Just a moment...</title>`, `cf-mitigated: challenge`, `server: cloudflare`. `LIVE_UNVERIFIED: CI challenge`, `LOCAL_RECHECK: VPNGate` | `GET /browse` rend le catalogue sans challenge Cloudflare depuis la CI |
+| `all/koakuma` | `koakuma.moe`, `koakuma.si` | UNKNOWN | `GET /` sur les deux miroirs → **200**, **2 725 o**, portail adulte `<title>Adult content - Koakuma</title>` (`POST /age`) ; l'upstream embarque `AnubisInterceptor` qui résout un proof-of-work SHA-256 (`/.within.website/x/cmd/anubis/api/pass-challenge`). `LIVE_UNVERIFIED: CI challenge`, `LOCAL_RECHECK: VPNGate` | `GET /g/...` rend le catalogue sans portail adulte ni preuve de travail Anubis depuis la CI |
+
 ## Maintenance
 
 Ce registre est **modifié uniquement par les agents, et uniquement via PR** — jamais en
