@@ -4,7 +4,7 @@ import * as cheerio from 'cheerio';
 
 export class AnimeSamaScraper extends BaseScraper {
   readonly name = 'AnimeSama';
-  readonly baseUrl = 'https://anime-sama.to';
+  readonly baseUrl = 'https://anime-sama.tv';
   readonly lang = 'fr';
 
   private static readonly PANNEAU_SCAN_RE = /panneauScan\("(.+?)",\s*"(.+?)"\)/g;
