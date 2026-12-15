@@ -22,8 +22,9 @@ interface SeriesDto {
 interface SeriesListDto {
   series: {
     items: SeriesDto[];
-    next: string | null;
   };
+  page: number;
+  totalPages: number;
 }
 
 interface MangaDto {
@@ -124,43 +125,27 @@ export class DoudouDoujinScraper extends BaseScraper {
     };
   }
 
-  private async fetchSeries(): Promise<SeriesDto[]> {
-    const series: SeriesDto[] = [];
-    let cursor: string | null = null;
-
-    do {
-      const query = new URLSearchParams();
-      if (cursor) query.set('after', cursor);
-      const data = await this.fetchData<SeriesListDto>('/series', query);
-      series.push(...data.series.items);
-      cursor = data.series.next;
-    } while (cursor);
-
-    return series;
-  }
-
-  async getPopular(_page = 1): Promise<SearchResult> {
-    const series = await this.fetchSeries();
-    return { mangas: series.map(item => this.toManga(item)), hasNextPage: false };
+  async getPopular(page = 1): Promise<SearchResult> {
+    return this.searchSeries(page, '');
   }
 
   async getLatest(_page = 1): Promise<SearchResult> {
     throw new Error(`${this.name}: getLatest() not supported (supportsLatest = false)`);
   }
 
-  async getSearch(query: string, _page = 1): Promise<SearchResult> {
-    const needle = query.trim().toLowerCase();
-    const series = await this.fetchSeries();
-    const mangas = series
-      .filter(item => {
-        if (!needle) return true;
-        return (
-          item.title.toLowerCase().includes(needle) ||
-          (item.author ?? '').toLowerCase().includes(needle)
-        );
-      })
-      .map(item => this.toManga(item));
-    return { mangas, hasNextPage: false };
+  async getSearch(query: string, page = 1): Promise<SearchResult> {
+    return this.searchSeries(page, query);
+  }
+
+  private async searchSeries(page: number, query: string): Promise<SearchResult> {
+    const params = new URLSearchParams({ page: String(page) });
+    const term = query.trim();
+    if (term) params.set('q', term);
+    const data = await this.fetchData<SeriesListDto>('/series', params);
+    return {
+      mangas: data.series.items.map(item => this.toManga(item)),
+      hasNextPage: data.page < data.totalPages,
+    };
   }
 
   async getMangaDetails(mangaUrl: string): Promise<Partial<Manga>> {
