@@ -1,6 +1,101 @@
 import { BaseScraper } from '../../../engine/base';
 import type { Manga, Chapter, Page, SearchResult } from '../../../engine/types';
 
+interface LocalizedText {
+  en?: string | null;
+  es?: string | null;
+}
+
+interface ImageAsset {
+  downloadUrl?: string | null;
+}
+
+interface Cover {
+  '1280x1840_480'?: ImageAsset | null;
+  '1280x1840_720'?: ImageAsset | null;
+  '1440x3072'?: ImageAsset | null;
+  '1440x1440_480'?: ImageAsset | null;
+}
+
+interface SeriesEntry {
+  id: number;
+  data?: {
+    title?: LocalizedText | null;
+  } | null;
+  image?: Cover | null;
+}
+
+interface SearchResponse {
+  data?: SeriesEntry[] | null;
+}
+
+interface Tag {
+  name?: LocalizedText | null;
+}
+
+interface Creator {
+  name?: string | null;
+  role?: string | null;
+}
+
+interface Description {
+  short?: string | null;
+  long?: string | null;
+}
+
+interface SeriesInfo {
+  title?: LocalizedText | null;
+  tags?: Tag[] | null;
+  isCompleted?: boolean | null;
+  description?: Description | null;
+  creators?: Creator[] | null;
+}
+
+interface SeriesDetails {
+  id: number;
+  data?: SeriesInfo | null;
+  image?: Cover | null;
+  episodes?: Episode[] | null;
+}
+
+interface SeriesResponse {
+  data?: SeriesDetails | null;
+}
+
+interface EpisodeData {
+  title?: string | null;
+}
+
+interface LockData {
+  state?: number | null;
+}
+
+interface Episode {
+  id: number;
+  ord: number;
+  data?: EpisodeData | null;
+  lockData?: LockData | null;
+  openAt?: string | null;
+  createdAt?: string | null;
+}
+
+interface CutImage {
+  downloadUrl?: string | null;
+}
+
+interface EpisodeImages {
+  cutImages?: CutImage[] | null;
+}
+
+interface EpisodeImagesResponse {
+  data?: EpisodeImages | null;
+}
+
+const ARTIST_ROLES = new Set(['Illustration', 'Ilustración']);
+const NON_AUTHOR_ROLES = new Set(['Localization', 'Localización', 'Publisher']);
+const UNLOCKED_STATES = new Set([100, 110, 130, 140]);
+const BLACK_IMAGE_MARKER = 'just-black.jpg';
+
 export class MantaScraper extends BaseScraper {
   readonly name = 'Manta';
   readonly baseUrl = 'https://manta.net/en';
@@ -8,133 +103,141 @@ export class MantaScraper extends BaseScraper {
 
   private readonly apiUrl = 'https://manta.net';
 
-  async getPopular(page: number): Promise<SearchResult> {
+  async getPopular(page = 1): Promise<SearchResult> {
+    return this.searchSeries('cat', 'New');
+  }
+
+  async getLatest(page = 1): Promise<SearchResult> {
     return this.getSearch('', page);
   }
 
-  async getLatest(page: number): Promise<SearchResult> {
-    return this.getSearch('', page);
+  async getSearch(query: string, _page = 1): Promise<SearchResult> {
+    if (query) return this.searchSeries('q', query);
+    return this.searchSeries('tagId', '359');
   }
 
-  async getSearch(query: string, page?: number): Promise<SearchResult> {
-    const url = `${this.apiUrl}/manta/v1/search/series?lang=en${query ? `&q=${encodeURIComponent(query)}` : '&tagId=288'}`;
-    const res = await this.get(url);
-    const json = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
-    const items = json.data || json.result || [];
-    const mangas: Manga[] = (Array.isArray(items) ? items : []).map((item: any) => ({
-      title: this.seriesString(item, 'en'),
-      url: item.id.toString(),
-      thumbnailUrl: item.image?.toString() || '',
+  private async searchSeries(key: string, value: string): Promise<SearchResult> {
+    const params = new URLSearchParams();
+    params.set('lang', this.lang);
+    params.set(key, value);
+    const json = await this.getJson<SearchResponse>(
+      `${this.apiUrl}/manta/v1/search/series?${params.toString()}`,
+    );
+    const items = json.data ?? [];
+    const mangas: Manga[] = items.map((item) => ({
+      title: this.localizedText(item.data?.title),
+      url: String(item.id),
+      thumbnailUrl: this.coverUrl(item.image),
       lang: this.lang,
     }));
     return { mangas, hasNextPage: false };
   }
 
+  async getMangaDetails(mangaUrl: string): Promise<Partial<Manga>> {
+    const series = await this.fetchSeries(mangaUrl);
+    const info = series.data;
+    if (!info) throw new Error('Manga details not found');
+
+    const creators = (info.creators ?? []).filter((creator) => !NON_AUTHOR_ROLES.has(creator.role ?? ''));
+    const artists = creators
+      .filter((creator) => ARTIST_ROLES.has(creator.role ?? ''))
+      .map((creator) => creator.name ?? '')
+      .filter(Boolean)
+      .join(', ');
+    const writers = creators
+      .filter((creator) => !ARTIST_ROLES.has(creator.role ?? ''))
+      .map((creator) => creator.name ?? '')
+      .filter(Boolean)
+      .join(', ');
+    const description = [info.description?.short, info.description?.long]
+      .filter((part): part is string => Boolean(part))
+      .join('\n\n');
+    const genre = (info.tags ?? [])
+      .map((tag) => this.localizedText(tag.name))
+      .filter(Boolean)
+      .join(', ');
+
+    return {
+      title: this.localizedText(info.title),
+      url: mangaUrl,
+      thumbnailUrl: this.coverUrl(series.image),
+      description: description || undefined,
+      genre: genre || undefined,
+      artist: artists || undefined,
+      author: writers || undefined,
+      status: info.isCompleted ? 0 : 1,
+      lang: this.lang,
+    };
+  }
+
   async getChapterList(mangaUrl: string): Promise<Chapter[]> {
-    const url = `${this.apiUrl}/front/v1/series/${mangaUrl}?lang=en`;
-    const res = await this.get(url);
-    const json = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
-    const seriesData = json.data?.data || json.data;
-    const episodes = seriesData?.episodes || [];
+    const series = await this.fetchSeries(mangaUrl);
+    const episodes = series.episodes ?? [];
     return episodes
-      .filter((ep: any) => !(ep.lockData && this.isLocked(ep.lockData)))
-      .map((ep: any) => ({
-        name: this.episodeString(ep, 'en'),
-        url: ep.id.toString(),
-        dateUpload: this.episodeTimestamp(ep),
-        chapterNumber: ep.ord,
-      }))
+      .map((episode) => {
+        let name = episode.data?.title || `Episode ${episode.ord}`;
+        if (this.isLocked(episode.lockData)) name += ' 🔒';
+        return {
+          name,
+          url: String(episode.id),
+          chapterNumber: episode.ord,
+          dateUpload: this.parseTimestamp(episode.openAt) || this.parseTimestamp(episode.createdAt),
+        };
+      })
       .reverse();
   }
 
   async getPageList(chapterUrl: string): Promise<Page[]> {
-    const url = `${this.apiUrl}/front/v1/episodes/${chapterUrl}?lang=en`;
+    const json = await this.getJson<EpisodeImagesResponse>(
+      `${this.apiUrl}/front/v1/episodes/${chapterUrl}?lang=${this.lang}`,
+    );
+    const images = (json.data?.cutImages ?? [])
+      .map((image) => image.downloadUrl ?? '')
+      .filter(Boolean);
+    const previewImages = images.filter((image) => !image.includes(BLACK_IMAGE_MARKER));
+    return previewImages.map((imageUrl, index) => ({ index, imageUrl }));
+  }
+
+  private async fetchSeries(id: string): Promise<SeriesDetails> {
+    const json = await this.getJson<SeriesResponse>(
+      `${this.apiUrl}/front/v1/series/${encodeURIComponent(id)}?lang=${this.lang}`,
+    );
+    if (!json.data) throw new Error('Manga details not found');
+    return json.data;
+  }
+
+  private async getJson<T>(url: string): Promise<T> {
     const res = await this.get(url);
-    const json = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
-    const cutImages = json.data?.cutImages;
-    if (!cutImages) return [];
-    return cutImages.map((img: any, idx: number) => ({
-      index: idx,
-      imageUrl: img.toString(),
-    }));
+    const data: unknown = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
+    return data as T;
   }
 
-  async getMangaDetails(mangaUrl: string): Promise<Partial<Manga>> {
-    const res = await this.get(`${this.apiUrl}/front/v1/series/${mangaUrl}?lang=en`);
-    const json = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
-    const seriesData = json.data?.data || json.data;
-    if (!seriesData) throw new Error('Manga details not found');
-
-    const artists = (seriesData.creators || [])
-      .filter((c: any) => c.role === 'Illustration')
-      .map((c: any) => c.toString());
-    const authors = (seriesData.creators || [])
-      .filter((c: any) => c.role !== 'Illustration')
-      .map((c: any) => c.toString());
-    if (authors.length === 0 && seriesData.creators) {
-      authors.push(...seriesData.creators.map((c: any) => c.toString()));
-    }
-
-    return {
-      title: seriesData?.name || seriesData?.title || json.data?.asString?.('en') || '',
-      url: mangaUrl,
-      description: this.descriptionString(seriesData.description, 'en'),
-      genre: (seriesData.tags || []).map((t: any) => this.tagString(t, 'en')).join(', '),
-      artist: artists.join(', '),
-      author: authors.join(', '),
-      status: seriesData.isCompleted ? 2 : 1,
-    };
+  private localizedText(text?: LocalizedText | null): string {
+    const english = text?.en?.trim();
+    if (english) return english;
+    const spanish = text?.es?.trim();
+    return spanish ?? '';
   }
 
-  private seriesString(series: any, lang: string): string {
-    if (series.asString) return series.asString(lang);
-    if (series.data?.title) {
-      if (series.data.title.asString) return series.data.title.asString(lang);
-      if (series.data.title.title) {
-        return series.data.title.title[lang] || series.data.title.title.en || '';
-      }
-    }
-    return series.title || '';
+  private coverUrl(cover?: Cover | null): string {
+    if (!cover) return '';
+    return (
+      cover['1280x1840_480']?.downloadUrl ??
+      cover['1280x1840_720']?.downloadUrl ??
+      cover['1440x3072']?.downloadUrl ??
+      cover['1440x1440_480']?.downloadUrl ??
+      ''
+    );
   }
 
-  private episodeString(ep: any, lang: string): string {
-    if (ep.asString) return ep.asString(lang);
-    const epTitle = ep.data?.title;
-    if (epTitle) return epTitle;
-    const prefix = lang === 'es' ? 'Episodio' : 'Episode';
-    let name = `${prefix} ${ep.ord}`;
-    if (ep.lockData && this.isLocked(ep.lockData)) name += ' 🔒';
-    return name;
+  private isLocked(lockData?: LockData | null): boolean {
+    const state = lockData?.state;
+    return state != null && !UNLOCKED_STATES.has(state);
   }
 
-  private episodeTimestamp(ep: any): number {
-    const parse = (s: string) => {
-      if (!s) return 0;
-      const clean = s.split('.')[0].split('+')[0].split('Z')[0];
-      return Date.parse(clean) || 0;
-    };
-    return parse(ep.openAt) || parse(ep.createdAt);
-  }
-
-  private descriptionString(desc: any, lang: string): string {
-    if (!desc) return '';
-    if (desc.asString) return desc.asString(lang);
-    const parts = [desc.short, desc.long].filter(Boolean);
-    return parts.join('\n\n');
-  }
-
-  private tagString(tag: any, lang: string): string {
-    if (tag.asString) return tag.asString(lang);
-    if (tag.name) {
-      if (tag.name.asString) return tag.name.asString(lang);
-      return tag.name[lang] || tag.name.en || '';
-    }
-    return tag.toString();
-  }
-
-  private isLocked(lockData: any): boolean {
-    if (!lockData) return false;
-    const state = lockData.state ?? lockData.state_;
-    return state != null && ![110, 130].includes(state);
+  private parseTimestamp(value?: string | null): number {
+    if (!value) return 0;
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? 0 : parsed;
   }
 }
