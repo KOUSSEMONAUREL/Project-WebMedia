@@ -5,6 +5,7 @@ export class MangahereScraper extends BaseScraper {
   readonly name = 'Mangahere';
   readonly baseUrl = 'https://www.mangahere.cc';
   readonly lang = 'en';
+  private readonly mobileUrl = 'https://m.mangahere.cc';
 
   constructor() {
     super();
@@ -107,38 +108,80 @@ export class MangahereScraper extends BaseScraper {
   }
 
   async getPageList(chapterUrl: string): Promise<Page[]> {
-    const res = await this.get(chapterUrl);
-    const html = res.data as string;
-    const $ = this.$(html);
     const link = this.absUrl(chapterUrl);
-    const bar = $('script[src*="chapter_bar"]');
+    const path = new URL(link).pathname.replace(/^\/manga\//, '');
+    const slug = path.substring(0, path.lastIndexOf('/'));
+    if (!slug) return this.getDesktopPageList(link);
 
-    if (bar.length > 0) {
-      let script = '';
-      $('script').toArray().forEach((el) => {
-        if (!script) {
-          const text = $(el).text();
-          if (text.includes('function(p,a,c,k,e,d)')) script = text;
-        }
-      });
-      const deobfuscatedScript = deobfuscate(script.replace(/^eval/, ''));
-      const urls = deobfuscatedScript.split("newImgs=['")[1].split("'];")[0].split("','");
-      const pages: Page[] = urls.map((s, index) => ({ imageUrl: `https:${s}`, index }));
+    const mobileChapterUrl = `${this.mobileUrl}/roll_manga/${slug}/`;
+    const mobileRes = await this.get(mobileChapterUrl, { validateStatus: () => true });
+    const finalUrl = this.finalResponseUrl(mobileRes.request, mobileChapterUrl);
+    const firstSegment = new URL(finalUrl).pathname.split('/').filter(Boolean)[0];
+    if (mobileRes.status === 404 || firstSegment !== 'roll_manga') {
+      return this.getDesktopPageList(link);
+    }
+    if (mobileRes.status < 200 || mobileRes.status >= 300) {
+      throw new Error(`HTTP ${mobileRes.status}`);
+    }
+
+    const $ = this.$(String(mobileRes.data));
+    const images = $('img[data-original]')
+      .toArray()
+      .map((el) => $(el).attr('data-original') ?? '')
+      .filter(Boolean);
+    if (images.length === 0) throw new Error('No images found on the mobile reader page');
+    return images.map((src, index) => ({
+      index,
+      imageUrl: new URL(src, mobileChapterUrl).toString(),
+    }));
+  }
+
+  private finalResponseUrl(request: unknown, fallback: string): string {
+    const req = request as { res?: { responseUrl?: string }; path?: string } | undefined;
+    if (req?.res?.responseUrl) return req.res.responseUrl;
+    if (req?.path) return new URL(req.path, fallback).toString();
+    return fallback;
+  }
+
+  private async getDesktopPageList(link: string): Promise<Page[]> {
+    const res = await this.get(link);
+    const html = String(res.data);
+    const $ = this.$(html);
+    const scriptEl = $('script')
+      .toArray()
+      .find((el) => $(el).text().includes('function(p,a,c,k,e,d)'));
+    const rawScript = scriptEl ? $(scriptEl).text() : '';
+    if (!rawScript) throw new Error("This chapter's images are not available on Mangahere");
+    const script = deobfuscate(rawScript);
+
+    if (script.includes('newImgs')) {
+      const region = script.slice(script.indexOf('newImgs')).split(']')[0];
+      const urls = [...region.matchAll(/["'](\/\/[^"']+)["']/g)].map((match) => `https:${match[1]}`);
+      const pages = urls.map((imageUrl, index) => ({ index, imageUrl }));
       return this.dropLastIfBroken(pages);
     }
 
-    const secretKey = this.extractSecretKey(html);
-    const chapterIdStartLoc = html.indexOf('chapterid');
-    const chapterId = html.substring(chapterIdStartLoc + 11, html.indexOf(';', chapterIdStartLoc)).trim();
-    const pagesLinksElements = $('.pager-list-left > span').first().find('a');
-    const pagesNumber = parseInt(pagesLinksElements.eq(pagesLinksElements.length - 2).attr('data-page') || '', 10);
-    if (Number.isNaN(pagesNumber)) throw new Error('Could not determine chapter page count');
-    const pageBase = link.substring(0, link.lastIndexOf('/'));
+    const keyMatch = /guidkey\s*=([^;]+);/.exec(script);
+    if (!keyMatch) throw new Error('Secret key not found');
+    const secretKey = [...keyMatch[1].matchAll(/["']([^"']*)["']/g)]
+      .map((match) => match[1])
+      .join('');
+    const chapterIdMatch = /chapterid\s*=\s*(\d+)/.exec(html);
+    if (!chapterIdMatch) throw new Error('Missing chapter id');
+    const pageCountMatch = /imagecount\s*=\s*(\d+)/.exec(html);
+    if (!pageCountMatch) throw new Error('Missing chapter page count');
 
+    const chapterFunUrl = new URL('chapterfun.ashx', link).toString();
+    const pageCount = parseInt(pageCountMatch[1], 10);
     const pages: Page[] = [];
-    for (let i = 1; i <= pagesNumber; i++) {
-      const pageUrl = `${pageBase}/chapterfun.ashx?cid=${chapterId}&page=${i}&key=${secretKey}#${link}`;
-      pages.push({ index: i - 1, imageUrl: await this.getImageUrl(pageUrl) });
+    for (let page = 1; page <= pageCount; page++) {
+      const params = new URLSearchParams({
+        cid: chapterIdMatch[1],
+        page: String(page),
+        key: secretKey,
+      });
+      const pageUrl = `${chapterFunUrl}?${params.toString()}#${link}`;
+      pages.push({ index: page - 1, imageUrl: await this.getImageUrl(pageUrl) });
     }
     return this.dropLastIfBroken(pages);
   }
@@ -154,10 +197,8 @@ export class MangahereScraper extends BaseScraper {
       return Number.isNaN(n) ? null : n;
     });
     if (pageNumbers[0] === null || pageNumbers[1] === null) return pages.slice(0, -1);
-    if (
-      pageNumbers[1]! - pageNumbers[0]! === 1 ||
-      (pageNumbers[0] === 0 && pageNumbers[1] === 99)
-    ) {
+    const diff = (pageNumbers[1]! - pageNumbers[0]! + 100) % 100;
+    if (diff === 1 || (pageNumbers[0] === 0 && pageNumbers[1] === 99)) {
       return pages;
     }
     return pages.slice(0, -1);
@@ -184,32 +225,15 @@ export class MangahereScraper extends BaseScraper {
   }
 
   private parseImageUrl(responseText: string): string {
-    const deobfuscatedScript = deobfuscate(responseText.replace(/^eval/, ''));
-    const baseLinkStart = deobfuscatedScript.indexOf('pix=');
-    if (baseLinkStart < 0) throw new Error('Missing image host');
-    const baseLinkEnd = deobfuscatedScript.indexOf(';', baseLinkStart + 5);
-    if (baseLinkEnd <= baseLinkStart + 5) throw new Error('Invalid image host');
-    const baseLink = deobfuscatedScript.substring(baseLinkStart + 5, baseLinkEnd - 1);
-
-    const imageLinkStart = deobfuscatedScript.indexOf('pvalue=');
-    if (imageLinkStart < 0) throw new Error('Missing image path');
-    const imageLinkEnd = deobfuscatedScript.indexOf('"', imageLinkStart + 9);
-    if (imageLinkEnd <= imageLinkStart + 9) throw new Error('Invalid image path');
-    const imageLink = deobfuscatedScript.substring(imageLinkStart + 9, imageLinkEnd);
-
-    return `https:${baseLink}${imageLink}`;
-  }
-
-  private extractSecretKey(html: string): string {
-    const secretKeyScriptLocation = html.indexOf('eval(function(p,a,c,k,e,d)');
-    if (secretKeyScriptLocation < 0) throw new Error('Secret key script not found');
-    const secretKeyScriptEndLocation = html.indexOf('</script>', secretKeyScriptLocation);
-    const secretKeyScript = html.substring(secretKeyScriptLocation, secretKeyScriptEndLocation).replace(/^eval/, '');
-    const secretKeyDeobfuscatedScript = deobfuscate(secretKeyScript);
-    const secretKeyStartLoc = secretKeyDeobfuscatedScript.indexOf("'");
-    const secretKeyEndLoc = secretKeyDeobfuscatedScript.indexOf(';');
-    const secretKeyResultScript = secretKeyDeobfuscatedScript.substring(secretKeyStartLoc, secretKeyEndLoc);
-    return evalJsStringExpr(secretKeyResultScript);
+    const script = deobfuscate(responseText);
+    const hostMatch = /var pix="([^"]+)"/.exec(script);
+    if (!hostMatch) throw new Error('Missing image host');
+    const pathMatch = /var pvalue=\["([^"]+)"/.exec(script);
+    if (!pathMatch) throw new Error('Missing image path');
+    if (pathMatch[1] === 'images/war.jpg') {
+      throw new Error("This chapter's images are not available on Mangahere");
+    }
+    return `https:${hostMatch[1]}${pathMatch[1]}`;
   }
 
   private parseChapterDate(date: string): number {
@@ -354,14 +378,4 @@ function unpack(packed: string, a: number, c: number, k: string[]): string {
     dict[tok] = k[i] || tok;
   }
   return packed.replace(/\b(\w+)\b/g, (match) => dict[match] ?? match);
-}
-
-function evalJsStringExpr(expr: string): string {
-  const literals: string[] = [];
-  const re = /'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(expr)) !== null) literals.push(m[0]);
-  return literals
-    .map((lit) => lit.slice(1, -1).replace(/\\([\\'"])/g, '$1'))
-    .join('');
 }
