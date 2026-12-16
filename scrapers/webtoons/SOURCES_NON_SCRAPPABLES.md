@@ -918,6 +918,18 @@ restent hors périmètre.
 | `all/yaoime` | `yaoi.me` | UNKNOWN | `GET /browse?langs=en&sort=popular&dir=desc` → **403**, **5 394 o**, `<title>Just a moment...</title>`, `cf-mitigated: challenge`, `server: cloudflare`. `LIVE_UNVERIFIED: CI challenge`, `LOCAL_RECHECK: VPNGate` | `GET /browse` rend le catalogue sans challenge Cloudflare depuis la CI |
 | `all/koakuma` | `koakuma.moe`, `koakuma.si` | UNKNOWN | `GET /` sur les deux miroirs → **200**, **2 725 o**, portail adulte `<title>Adult content - Koakuma</title>` (`POST /age`) ; l'upstream embarque `AnubisInterceptor` qui résout un proof-of-work SHA-256 (`/.within.website/x/cmd/anubis/api/pass-challenge`). `LIVE_UNVERIFIED: CI challenge`, `LOCAL_RECHECK: VPNGate` | `GET /g/...` rend le catalogue sans portail adulte ni preuve de travail Anubis depuis la CI |
 
+## Cycle du 2026-12-16 (issue #807) : 8 entrées analysées, 6 changements et 4 verdicts en attente
+
+Sondé le **2026-12-16** en IPv4 (`curl -4`), UA navigateur Chrome, sans tunnel. Les sources
+`all/manta`, `en/mangahere` et `en/teamshadowi` ont été adaptées ou reprises dans le cycle ;
+`fr/animesama` et `all/webtoons` sont `NO_IMPACT`. `all/luscious` et `all/myreadingmanga`
+restent `UNKNOWN` (challenge Cloudflare depuis la CI) et `fr/solarisscans` est ajouté
+ci-dessous comme nouvelle entrée `UNKNOWN`.
+
+| Extension | Domaine upstream | Verdict | Preuve | Condition de revivification |
+|---|---|---|---|---|
+| `fr/solarisscans` | `solaris-scans.fr` | UNKNOWN | `GET /`, `GET /manga/` et `GET /manga/?sort=popular` → **403**, **4 551 o**, `<title>Attention Required! \| Cloudflare</title>`, `server: cloudflare`. `LIVE_UNVERIFIED: CI challenge`, `LOCAL_RECHECK: VPNGate` | Le catalogue et une fiche série répondent sans défi Cloudflare depuis la CI |
+
 ## Maintenance
 
 Ce registre est **modifié uniquement par les agents, et uniquement via PR** — jamais en
