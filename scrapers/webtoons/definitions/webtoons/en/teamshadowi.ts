@@ -1,5 +1,5 @@
 import { BaseScraper } from '../../../engine/base';
-import type { Chapter, Manga, Page, SearchResult } from '../../../engine/types';
+import type { Chapter, Manga, MangaStatus, Page, SearchResult } from '../../../engine/types';
 import { extractNextJsHtml, extractNextJsRsc, isJsonObject } from '../../../engine/nextjs';
 import type { JsonObject, NextJsPredicate } from '../../../engine/nextjs';
 
@@ -32,7 +32,6 @@ interface SeriesDetails {
 }
 
 interface ChapterData {
-  id: string;
   number: number | string;
   title?: string | null;
   created_at?: string | null;
@@ -48,15 +47,27 @@ interface PublicDataChapter {
   pages: string[];
 }
 
+function toStatus(status?: string | null): MangaStatus {
+  switch (status?.toLowerCase()) {
+    case 'ongoing':
+      return 1;
+    case 'completed':
+      return 0;
+    case 'hiatus':
+      return 3;
+    default:
+      return undefined;
+  }
+}
+
 function toManga(dto: SeriesDto): Manga {
-  const status = dto.status?.toLowerCase() === 'ongoing' ? 1 : dto.status?.toLowerCase() === 'completed' ? 0 : undefined;
   return {
     title: dto.title,
     url: `/series/${dto.slug}`,
     thumbnailUrl: dto.thumbnail_url ?? '',
     description: dto.description ?? undefined,
     genre: dto.genres?.join(', ') || undefined,
-    status,
+    status: toStatus(dto.status),
     lang: 'en',
   };
 }
@@ -66,7 +77,7 @@ const PAGES_PREDICATE: NextJsPredicate = value => isJsonObject(value) && 'pages'
 
 export class TeamshadowiScraper extends BaseScraper {
   readonly name = 'Team Shadowi';
-  readonly baseUrl = 'https://www.team-shadowi.com';
+  readonly baseUrl = 'https://www.teamshadowi.org';
   readonly lang = 'en';
 
   private async fetchRsc(url: string, predicate: NextJsPredicate): Promise<JsonObject | null> {
@@ -122,7 +133,7 @@ export class TeamshadowiScraper extends BaseScraper {
     if (!dto) return { url: mangaUrl, lang: this.lang };
     const series = isJsonObject(dto.series) ? dto.series as unknown as SeriesDetails : null;
     if (!series) return { url: mangaUrl, lang: this.lang };
-    const status = series.status?.toLowerCase() === 'ongoing' ? 1 : series.status?.toLowerCase() === 'completed' ? 0 : undefined;
+    const status = toStatus(series.status);
     const genres = [...(series.genres ?? []), ...(series.tags ?? [])].filter(s => s.length > 0).join(', ') || undefined;
     return {
       title: series.title,
