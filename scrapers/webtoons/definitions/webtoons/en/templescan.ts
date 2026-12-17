@@ -468,7 +468,7 @@ const BROWSER_HEADERS = {
 
 export class TemplescanScraper extends BaseScraper {
   readonly name = 'Temple Scan';
-  readonly baseUrl = 'https://templetoons.com';
+  readonly baseUrl = 'https://templecomic.com';
   readonly lang = 'en';
 
   private rscTable: Map<string, string> | null = null;
