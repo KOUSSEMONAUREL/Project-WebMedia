@@ -6,6 +6,55 @@ const POST_SELECTOR = 'div.article-container article';
 const NEXT_PAGE_SELECTOR = 'div.wp-pagenavi a.page.larger';
 const PAGE_SELECTOR = 'a.msacwl-img-link';
 const NON_POST_PATH_PREFIXES = new Set(['category', 'tag', 'search', 'page']);
+const DOWNLOAD_LABELS = new Set(['Password Download', 'Ouo']);
+
+function escapeMarkdown(text: string): string {
+  return text
+    .replace(/^[ \t]+/gm, '')
+    .replace(/[\\*_\[\]<]/g, (match) => `\\${match}`)
+    .replace(/^(?:>|#{1,6}(?=\s|$)|[-+](?=\s|$)|~{3}|[-=:|~][-=:|~ \t]*$)|(?<=^\d{1,9})[.)](?=\s|$)/gm, (match) => `\\${match}`)
+    .replace(/`(?=[^`]*`)/g, '\\`');
+}
+
+function parseInfoLines($: CheerioAPI): string[][] {
+  return $('article .entry-content > p')
+    .toArray()
+    .map((p) => {
+      const text = $(p).text();
+      const colon = text.indexOf(':');
+      if (colon < 0) return [text.trim()];
+      return [text.slice(0, colon).trim(), text.slice(colon + 1).trim()];
+    });
+}
+
+function buildDescription(infoLines: string[][]): string | undefined {
+  const sections: string[] = [];
+  let section: string[] = [];
+
+  const addSection = () => {
+    const text = section.join('\n').trim();
+    section = [];
+    if (text) sections.push(text);
+  };
+
+  const addSeparator = () => {
+    if (sections.length > 0 && sections[sections.length - 1] !== '---') sections.push('---');
+  };
+
+  for (const line of infoLines) {
+    if (line.length === 1 && line[0] === '') {
+      addSection();
+      addSeparator();
+    } else if (line.length === 1) {
+      section.push(escapeMarkdown(line[0]));
+    } else if (!DOWNLOAD_LABELS.has(line[0]) && line[line.length - 1] !== '') {
+      section.push(`**${escapeMarkdown(line[0])}:** ${escapeMarkdown(line[line.length - 1])}`);
+    }
+  }
+  addSection();
+  while (sections[sections.length - 1] === '---') sections.pop();
+  return sections.length > 0 ? sections.join('\n\n') : undefined;
+}
 
 export class MitakuScraper extends BaseScraper {
   readonly name = 'Mitaku';
@@ -53,9 +102,15 @@ export class MitakuScraper extends BaseScraper {
       .map((_, link) => $(link).text().trim())
       .get()
       .filter(Boolean);
+    const infoLines = parseInfoLines($);
+    const author = infoLines.find((line) => line[0] === 'Cosplayer')?.[1];
+    const thumbnailUrl = $('meta[property="og:image"]').first().attr('content')?.trim();
     return {
       title,
       url: mangaUrl,
+      author: author || undefined,
+      description: buildDescription(infoLines),
+      thumbnailUrl: thumbnailUrl ? this.absUrl(thumbnailUrl) : undefined,
       genre: genres.join(', ') || undefined,
       status: 0,
     };
@@ -68,7 +123,7 @@ export class MitakuScraper extends BaseScraper {
   }
 
   async getPopular(page = 1): Promise<SearchResult> {
-    const response = await this.get(`${this.baseUrl}/category/ero-cosplay/page/${page}`);
+    const response = await this.get(`${this.baseUrl}/page/${page}`);
     return this.parseMangasPage(this.$(String(response.data)));
   }
 
@@ -137,7 +192,6 @@ export class MitakuScraper extends BaseScraper {
       if (!imageUrl) return;
       pages.push({ index: pages.length, imageUrl });
     });
-    if (pages.length === 0) throw new Error('Mitaku: Page list not found');
     return pages;
   }
 }
