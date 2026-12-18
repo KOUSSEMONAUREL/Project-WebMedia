@@ -210,6 +210,32 @@ class RegistryTest(unittest.TestCase):
         self.assertFalse(
             gate.base_url_matches("https://example.com", urls))
 
+    def test_mobile_alias_matches_desktop_base_url(self):
+        self.assertTrue(gate.base_url_matches(
+            "https://www.scan-manga.com",
+            ["https://m.scan-manga.com"],
+        ))
+        self.assertTrue(gate.base_url_matches(
+            "https://m.scan-manga.com",
+            ["https://www.scan-manga.com"],
+        ))
+
+    def test_mobile_alias_requires_same_scheme_and_path(self):
+        self.assertFalse(gate.base_url_matches(
+            "http://www.scan-manga.com",
+            ["https://m.scan-manga.com"],
+        ))
+        self.assertFalse(gate.base_url_matches(
+            "https://www.scan-manga.com/foo",
+            ["https://m.scan-manga.com"],
+        ))
+
+    def test_unrelated_subdomain_does_not_match(self):
+        self.assertFalse(gate.base_url_matches(
+            "https://foo.example.com",
+            ["https://example.com"],
+        ))
+
     @mock.patch.object(gate, "probe_url", return_value="OUI (Cloudflare)")
     def test_retired_verdict_passes(self, _probe):
         row = (

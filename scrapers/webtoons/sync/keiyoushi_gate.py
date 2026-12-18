@@ -287,12 +287,29 @@ def parse_upstream_base_url(text):
     return urls[0] if urls else None
 
 
+def is_mobile_alias(url_a, url_b):
+    """Accepte m.example et example/www.example pour un meme chemin."""
+    parsed_a = urlparse(url_a)
+    parsed_b = urlparse(url_b)
+    if parsed_a.scheme != parsed_b.scheme or parsed_a.path != parsed_b.path:
+        return False
+    host_a = parsed_a.netloc.lower()
+    host_b = parsed_b.netloc.lower()
+    for mobile, desktop in ((host_a, host_b), (host_b, host_a)):
+        if mobile.startswith("m.") and mobile[2:] == desktop:
+            return True
+    return False
+
+
 def base_url_matches(actual, expected_urls):
     """Accepte la racine commune d'un module gradle multi-langues."""
     actual_norm = normalize_base_url(actual)
     if not actual_norm or not expected_urls:
         return False
-    if actual_norm in {normalize_base_url(url) for url in expected_urls}:
+    expected_norms = [normalize_base_url(url) for url in expected_urls]
+    if actual_norm in expected_norms:
+        return True
+    if any(is_mobile_alias(actual_norm, expected) for expected in expected_norms):
         return True
     parsed = urlparse(actual_norm)
     if parsed.path:
