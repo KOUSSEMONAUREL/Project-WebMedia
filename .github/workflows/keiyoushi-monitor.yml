@@ -194,7 +194,7 @@ jobs:
       fallback4_model: ${{ steps.models.outputs.fallback4_model }}
     env:
       PYTHONUNBUFFERED: "1"
-      GEMINI_MODEL: google/gemini-flash-latest
+      GEMINI_MODEL: google/gemini-3.5-flash-lite
       PROMPT_FILE: ${{ github.workspace }}/.github/prompts/keiyoushi-analysis.md
       SUBMIT_SCRIPT: ${{ github.workspace }}/scrapers/webtoons/sync/keiyoushi_submit.py
       GATE_SCRIPT: ${{ github.workspace }}/scrapers/webtoons/sync/keiyoushi_gate.py
@@ -270,7 +270,7 @@ jobs:
 
       - name: Lancer l'agent (fallback 1)
         id: fallback
-        if: steps.issue.outputs.issue_number != '' && steps.primary.outcome == 'failure'
+        if: steps.issue.outputs.issue_number != '' && steps.primary.outcome != 'success'
         timeout-minutes: 28
         continue-on-error: true
         env:
@@ -283,12 +283,12 @@ jobs:
 
       - name: Lancer l'agent (fallback 2)
         id: fallback2
-        if: steps.issue.outputs.issue_number != '' && steps.primary.outcome == 'failure' && steps.fallback.outcome == 'failure'
+        if: steps.issue.outputs.issue_number != '' && steps.primary.outcome != 'success' && steps.fallback.outcome != 'success'
         timeout-minutes: 28
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          GOOGLE_GENERATIVE_AI_API_KEY: ${{ secrets.GOOGLE_GENERATIVE_AI_API_KEY }}
+          GOOGLE_GENERATIVE_AI_API_KEY: "${{ secrets.GOOGLE_KEY_1 || secrets.GOOGLE_GENERATIVE_AI_API_KEY }}"
           ISSUE_NUMBER: ${{ steps.issue.outputs.issue_number }}
         run: |
           echo "fallback 1 failed, switching to $GEMINI_MODEL"
@@ -297,7 +297,7 @@ jobs:
 
       - name: Lancer l'agent (fallback 3)
         id: fallback3
-        if: steps.issue.outputs.issue_number != '' && steps.primary.outcome == 'failure' && steps.fallback.outcome == 'failure' && steps.fallback2.outcome == 'failure'
+        if: steps.issue.outputs.issue_number != '' && steps.primary.outcome != 'success' && steps.fallback.outcome != 'success' && steps.fallback2.outcome != 'success'
         timeout-minutes: 28
         continue-on-error: true
         env:
@@ -310,7 +310,7 @@ jobs:
 
       - name: Lancer l'agent (fallback 4)
         id: fallback4
-        if: steps.issue.outputs.issue_number != '' && steps.primary.outcome == 'failure' && steps.fallback.outcome == 'failure' && steps.fallback2.outcome == 'failure' && steps.fallback3.outcome == 'failure'
+        if: steps.issue.outputs.issue_number != '' && steps.primary.outcome != 'success' && steps.fallback.outcome != 'success' && steps.fallback2.outcome != 'success' && steps.fallback3.outcome != 'success'
         timeout-minutes: 28
         continue-on-error: true
         env:
@@ -328,9 +328,9 @@ jobs:
         # meme workspace.
         if: always() && steps.issue.outputs.issue_number != ''
         run: |
-          pkill -TERM -f '[o]pencode run --model' 2>/dev/null || true
+          pkill -TERM -f '[o]pencode run' 2>/dev/null || true
           sleep 2
-          pkill -KILL -f '[o]pencode run --model' 2>/dev/null || true
+          pkill -KILL -f '[o]pencode run' 2>/dev/null || true
 
       - name: Verifier le handoff produit
         id: handoff-check
@@ -411,6 +411,7 @@ jobs:
       UPSTREAM_SHA: ${{ needs.check-upstream.outputs.head_sha || 'main' }}
       PRIMARY_MODEL: ${{ needs.agent-analysis.outputs.primary_model }}
       FALLBACK_MODEL: ${{ needs.agent-analysis.outputs.fallback_model }}
+      GEMINI_MODEL: google/gemini-3.5-flash-lite
       FALLBACK3_MODEL: ${{ needs.agent-analysis.outputs.fallback3_model }}
       FALLBACK4_MODEL: ${{ needs.agent-analysis.outputs.fallback4_model }}
       HANDOFF_FILE: /tmp/keiyoushi_handoff.json
@@ -469,7 +470,7 @@ jobs:
         timeout-minutes: 45
         env:
           GH_TOKEN: ${{ github.token }}
-          GOOGLE_GENERATIVE_AI_API_KEY: ${{ secrets.GOOGLE_GENERATIVE_AI_API_KEY }}
+          GOOGLE_GENERATIVE_AI_API_KEY: "${{ secrets.GOOGLE_KEY_1 || secrets.GOOGLE_GENERATIVE_AI_API_KEY }}"
         run: |
           export PATH="$HOME/.opencode/bin:$PATH"
           sleep 30

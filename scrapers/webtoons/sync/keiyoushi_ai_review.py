@@ -13,9 +13,10 @@ reelle. Un modele qui progresse encore peut obtenir une prolongation bornee;
 le budget global reste plafonne pour laisser la place aux replis.
 
 Le runner essaie les modeles vivants resolus pour l'agent d'analyse:
-PRIMARY_MODEL, FALLBACK_MODEL, FALLBACK3_MODEL, FALLBACK4_MODEL. Un modele
-n'est considere reussi que si une revue partielle valide est produite et passe
-la validation stricte de `keiyoushi_review_policy`.
+PRIMARY_MODEL, FALLBACK_MODEL, GEMINI_MODEL, FALLBACK3_MODEL,
+FALLBACK4_MODEL. Un modele n'est considere reussi que si une revue partielle
+valide est produite et passe la validation stricte de
+`keiyoushi_review_policy`.
 
 Si tous les modeles echouent, le runner ecrit une revue de repli valide qui
 bloque les PASS/HOLD en HOLD. Ainsi, une panne de la revue IA ne peut jamais
@@ -115,6 +116,7 @@ RUN_STARTED = time.monotonic()
 MODEL_SLOTS = (
     "PRIMARY_MODEL",
     "FALLBACK_MODEL",
+    "GEMINI_MODEL",
     "FALLBACK3_MODEL",
     "FALLBACK4_MODEL",
 )
@@ -541,13 +543,11 @@ def build_review_bundle(reviewable, gate_map, metadata, handoff):
 
 
 def build_command(opencode, model, budget_s=0):
+    command = [opencode, "run", "--standalone", "--model", model]
     if model.startswith("google/"):
-        command = [opencode, "run", "--model", model, "--auto"]
+        command.append("--auto")
     else:
-        model_arg = model if "#" in model else f"{model}#max"
-        command = [
-            opencode, "run", "--model", model_arg, "--thinking", "--auto"
-        ]
+        command.extend(["--thinking", "--auto"])
     try:
         with open(
             AI_REVIEW_BUNDLE_FILE, encoding="utf-8", errors="replace"

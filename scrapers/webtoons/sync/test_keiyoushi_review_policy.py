@@ -530,7 +530,7 @@ class ModelChainTest(unittest.TestCase):
         with mock.patch.dict(os.environ, env, clear=True):
             self.assertEqual(
                 review.model_chain(),
-                ["primary", "fallback", "last"],
+                ["primary", "fallback", "google/gemini", "last"],
             )
 
     def test_explicit_override(self):
@@ -539,8 +539,9 @@ class ModelChainTest(unittest.TestCase):
         ):
             self.assertEqual(review.model_chain(), ["one", "two"])
 
-    def test_gemini_uses_auto_without_variant_flags(self):
+    def test_gemini_uses_standalone_auto_without_variant_flags(self):
         command = review.build_command("/bin/opencode", "google/gemini")
+        self.assertIn("--standalone", command)
         self.assertIn("--auto", command)
         self.assertNotIn("--variant", command)
         self.assertNotIn("--thinking", command)
@@ -548,13 +549,20 @@ class ModelChainTest(unittest.TestCase):
             command[command.index("--model") + 1], "google/gemini"
         )
 
-    def test_other_models_use_analysis_reasoning_flags(self):
+    def test_other_models_use_standalone_without_automatic_variant(self):
         command = review.build_command("/bin/opencode", "opencode/model")
+        self.assertIn("--standalone", command)
         self.assertIn("--thinking", command)
         self.assertNotIn("--variant", command)
         self.assertIn("--auto", command)
         self.assertEqual(
-            command[command.index("--model") + 1], "opencode/model#max"
+            command[command.index("--model") + 1], "opencode/model"
+        )
+
+    def test_explicit_model_variant_is_preserved(self):
+        command = review.build_command("/bin/opencode", "opencode/model#high")
+        self.assertEqual(
+            command[command.index("--model") + 1], "opencode/model#high"
         )
 
     def test_command_inlines_bundle_and_forbids_tools(self):

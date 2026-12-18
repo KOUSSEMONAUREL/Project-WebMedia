@@ -116,7 +116,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 300
     env:
-      GEMINI_MODEL: google/gemini-flash-latest
+      GEMINI_MODEL: google/gemini-3.5-flash-lite
       PROMPT_FILE: ${{ github.workspace }}/.github/prompts/game-monitor-analysis.md
       REVIEW_PROMPT_FILE: ${{ github.workspace }}/.github/prompts/game-monitor-review.md
       HANDOFF_FILE: /tmp/scraper_handoff.json
@@ -173,13 +173,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ steps.issue.outputs.issue_number }}
         run: |
-          opencode run --model "${PRIMARY_MODEL}#max" --thinking --auto \
+          opencode run --standalone --model "$PRIMARY_MODEL" --thinking --auto \
             --file "$PROMPT_FILE" \
             -- "Analyze issue #$ISSUE_NUMBER following the procedure in the prompt."
 
       - name: Lancer l'agent (fallback 1)
         id: fallback
-        if: steps.issue.outputs.issue_number != '' && steps.primary.outcome == 'failure'
+        if: steps.issue.outputs.issue_number != '' && steps.primary.outcome != 'success'
         timeout-minutes: 28
         continue-on-error: true
         env:
@@ -187,28 +187,28 @@ jobs:
           ISSUE_NUMBER: ${{ steps.issue.outputs.issue_number }}
         run: |
           echo "Primary model failed, switching to $FALLBACK_MODEL"
-          opencode run --model "${FALLBACK_MODEL}#max" --thinking --auto \
+          opencode run --standalone --model "$FALLBACK_MODEL" --thinking --auto \
             --file "$PROMPT_FILE" \
             -- "Analyze issue #$ISSUE_NUMBER following the procedure in the prompt."
 
       - name: Lancer l'agent (fallback 2)
         id: fallback2
-        if: steps.issue.outputs.issue_number != '' && steps.primary.outcome == 'failure' && steps.fallback.outcome == 'failure'
+        if: steps.issue.outputs.issue_number != '' && steps.primary.outcome != 'success' && steps.fallback.outcome != 'success'
         timeout-minutes: 28
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          GOOGLE_GENERATIVE_AI_API_KEY: ${{ secrets.GOOGLE_GENERATIVE_AI_API_KEY }}
+          GOOGLE_GENERATIVE_AI_API_KEY: "${{ secrets.GOOGLE_KEY_1 || secrets.GOOGLE_GENERATIVE_AI_API_KEY }}"
           ISSUE_NUMBER: ${{ steps.issue.outputs.issue_number }}
         run: |
           echo "fallback 1 failed, switching to $GEMINI_MODEL"
-          opencode run --model "$GEMINI_MODEL" --auto \
+          opencode run --standalone --model "$GEMINI_MODEL" --auto \
             --file "$PROMPT_FILE" \
             -- "Analyze issue #$ISSUE_NUMBER following the procedure in the prompt."
 
       - name: Lancer l'agent (fallback 3)
         id: fallback3
-        if: steps.issue.outputs.issue_number != '' && steps.primary.outcome == 'failure' && steps.fallback.outcome == 'failure' && steps.fallback2.outcome == 'failure'
+        if: steps.issue.outputs.issue_number != '' && steps.primary.outcome != 'success' && steps.fallback.outcome != 'success' && steps.fallback2.outcome != 'success'
         timeout-minutes: 28
         continue-on-error: true
         env:
@@ -216,13 +216,13 @@ jobs:
           ISSUE_NUMBER: ${{ steps.issue.outputs.issue_number }}
         run: |
           echo "fallback 2 failed, switching to $FALLBACK3_MODEL"
-          opencode run --model "${FALLBACK3_MODEL}#max" --thinking --auto \
+          opencode run --standalone --model "$FALLBACK3_MODEL" --thinking --auto \
             --file "$PROMPT_FILE" \
             -- "Analyze issue #$ISSUE_NUMBER following the procedure in the prompt."
 
       - name: Lancer l'agent (fallback 4)
         id: fallback4
-        if: steps.issue.outputs.issue_number != '' && steps.primary.outcome == 'failure' && steps.fallback.outcome == 'failure' && steps.fallback2.outcome == 'failure' && steps.fallback3.outcome == 'failure'
+        if: steps.issue.outputs.issue_number != '' && steps.primary.outcome != 'success' && steps.fallback.outcome != 'success' && steps.fallback2.outcome != 'success' && steps.fallback3.outcome != 'success'
         timeout-minutes: 28
         continue-on-error: true
         env:
@@ -230,7 +230,7 @@ jobs:
           ISSUE_NUMBER: ${{ steps.issue.outputs.issue_number }}
         run: |
           echo "fallback 3 failed, switching to $FALLBACK4_MODEL"
-          opencode run --model "${FALLBACK4_MODEL}#max" --thinking --auto \
+          opencode run --standalone --model "$FALLBACK4_MODEL" --thinking --auto \
             --file "$PROMPT_FILE" \
             -- "Analyze issue #$ISSUE_NUMBER following the procedure in the prompt."
 
@@ -239,9 +239,9 @@ jobs:
         # avant le handoff pour ne jamais lancer deux agents sur le meme workspace.
         if: always() && steps.issue.outputs.issue_number != ''
         run: |
-          pkill -TERM -f '[o]pencode run --model' 2>/dev/null || true
+          pkill -TERM -f '[o]pencode run' 2>/dev/null || true
           sleep 2
-          pkill -KILL -f '[o]pencode run --model' 2>/dev/null || true
+          pkill -KILL -f '[o]pencode run' 2>/dev/null || true
 
       - name: Verifier le handoff produit
         id: handoff-check
@@ -293,29 +293,29 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ steps.issue.outputs.issue_number }}
         run: |
-          opencode run --model "${PRIMARY_MODEL}#max" --thinking --auto \
+          opencode run --standalone --model "$PRIMARY_MODEL" --thinking --auto \
             --file "$REVIEW_PROMPT_FILE" \
             -- "Review the PRs listed in $PR_LIST_FILE following the reviewer prompt. Also read the handoff at $HANDOFF_FILE: if close=true but any entry is unresolved (IGNORE due to dead site/anti-bot), you MUST flag FAIL on that PR list. Independently verify, like a human senior engineer would: fetch the site HTML and check the new selectors extract real links."
         shell: bash
 
       - name: Verifier les PRs (reviewer fallback 2)
         id: review-fallback2
-        if: steps.issue.outputs.issue_number != '' && steps.handoff-check.outputs.valid == 'true' && steps.prcheck.outputs.has_prs == 'true' && steps.review.outcome == 'failure'
+        if: steps.issue.outputs.issue_number != '' && steps.handoff-check.outputs.valid == 'true' && steps.prcheck.outputs.has_prs == 'true' && steps.review.outcome != 'success'
         timeout-minutes: 15
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          GOOGLE_GENERATIVE_AI_API_KEY: ${{ secrets.GOOGLE_GENERATIVE_AI_API_KEY }}
+          GOOGLE_GENERATIVE_AI_API_KEY: "${{ secrets.GOOGLE_KEY_1 || secrets.GOOGLE_GENERATIVE_AI_API_KEY }}"
           ISSUE_NUMBER: ${{ steps.issue.outputs.issue_number }}
         run: |
           echo "Reviewer model failed, switching to $GEMINI_MODEL"
-          opencode run --model "$GEMINI_MODEL" --auto \
+          opencode run --standalone --model "$GEMINI_MODEL" --auto \
             --file "$REVIEW_PROMPT_FILE" \
             -- "Review the PRs listed in $PR_LIST_FILE and the handoff at $HANDOFF_FILE. Independently verify each selector against the live site HTML. Flag any close:true with unresolved entries."
 
       - name: Verifier les PRs (reviewer fallback 3)
         id: review-fallback3
-        if: steps.issue.outputs.issue_number != '' && steps.handoff-check.outputs.valid == 'true' && steps.prcheck.outputs.has_prs == 'true' && steps.review.outcome == 'failure' && steps.review-fallback2.outcome == 'failure'
+        if: steps.issue.outputs.issue_number != '' && steps.handoff-check.outputs.valid == 'true' && steps.prcheck.outputs.has_prs == 'true' && steps.review.outcome != 'success' && steps.review-fallback2.outcome != 'success'
         timeout-minutes: 15
         continue-on-error: true
         env:
@@ -323,13 +323,13 @@ jobs:
           ISSUE_NUMBER: ${{ steps.issue.outputs.issue_number }}
         run: |
           echo "fallback 2 failed, switching to $FALLBACK3_MODEL"
-          opencode run --model "${FALLBACK3_MODEL}#max" --thinking --auto \
+          opencode run --standalone --model "$FALLBACK3_MODEL" --thinking --auto \
             --file "$REVIEW_PROMPT_FILE" \
             -- "Review the PRs listed in $PR_LIST_FILE and handoff at $HANDOFF_FILE following the reviewer prompt. Verify selectors against live site HTML. Flag close:true with unresolved IGNORE entries."
 
       - name: Verifier les PRs (reviewer fallback 4)
         id: review-fallback4
-        if: steps.issue.outputs.issue_number != '' && steps.handoff-check.outputs.valid == 'true' && steps.prcheck.outputs.has_prs == 'true' && steps.review.outcome == 'failure' && steps.review-fallback2.outcome == 'failure' && steps.review-fallback3.outcome == 'failure'
+        if: steps.issue.outputs.issue_number != '' && steps.handoff-check.outputs.valid == 'true' && steps.prcheck.outputs.has_prs == 'true' && steps.review.outcome != 'success' && steps.review-fallback2.outcome != 'success' && steps.review-fallback3.outcome != 'success'
         timeout-minutes: 15
         continue-on-error: true
         env:
@@ -337,7 +337,7 @@ jobs:
           ISSUE_NUMBER: ${{ steps.issue.outputs.issue_number }}
         run: |
           echo "fallback 3 failed, switching to $FALLBACK4_MODEL"
-          opencode run --model "${FALLBACK4_MODEL}#max" --thinking --auto \
+          opencode run --standalone --model "$FALLBACK4_MODEL" --thinking --auto \
             --file "$REVIEW_PROMPT_FILE" \
             -- "Review the PRs listed in $PR_LIST_FILE and handoff at $HANDOFF_FILE following the reviewer prompt. Verify selectors against live site HTML. Flag close:true with unresolved IGNORE entries."
 

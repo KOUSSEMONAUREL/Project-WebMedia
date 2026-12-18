@@ -13,18 +13,17 @@ PROMPT_FILE="${PROMPT_FILE:-${GITHUB_WORKSPACE:-.}/.github/prompts/keiyoushi-ana
 export PATH="$HOME/.opencode/bin:$PATH"
 
 cleanup() {
-  pkill -TERM -f '[o]pencode run --model' 2>/dev/null || true
+  pkill -TERM -f '[o]pencode run' 2>/dev/null || true
   sleep 2
-  pkill -KILL -f '[o]pencode run --model' 2>/dev/null || true
+  pkill -KILL -f '[o]pencode run' 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
 
 cleanup
 
 case "$MODEL" in
-  google/*) args=(run --model "$MODEL" --auto) ;;
-  *'#'*) args=(run --model "$MODEL" --thinking --auto) ;;
-  *) args=(run --model "${MODEL}#max" --thinking --auto) ;;
+  google/*) args=(run --standalone --model "$MODEL" --auto) ;;
+  *) args=(run --standalone --model "$MODEL" --thinking --auto) ;;
 esac
 args+=(--file "$PROMPT_FILE" -- "Analyze issue #$ISSUE following the procedure in the prompt.")
 

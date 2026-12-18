@@ -5,42 +5,34 @@ Pipeline:
   1. `opencode models` -> provider models actually served right now
      (live truth; filter on PROVIDER, no positional argument for CLI v2).
   2. models.dev registry -> capabilities (free + tool_call) + context ranking.
-  3. Smoke-test candidates in order (`opencode run --model X "ping"`),
-     in small parallel batches with a short timeout and a global deadline:
-     dead models fail fast, live ones answer, the step never hangs.
-  4. Export PRIMARY_MODEL / FALLBACK_MODEL / FALLBACK3_MODEL / FALLBACK4_MODEL
-     to $GITHUB_ENV and $GITHUB_OUTPUT (or stdout as `export K=V` when run
-     locally), so the separate read-only review job reuses the exact chain.
+  3. Export the top-ranked models to PRIMARY_MODEL / FALLBACK_MODEL /
+     FALLBACK3_MODEL / FALLBACK4_MODEL in $GITHUB_ENV and $GITHUB_OUTPUT
+     (or stdout as `export K=V` locally), so the separate read-only review
+     job reuses the exact chain.
+  4. Never smoke-test models and never fail the resolution step: generation
+     calls consume the shared free quota, and Gemini must still run when no
+     free model is resolved.
 
-Fails fast (exit 1) with fewer than MIN_ALIVE wiring models, instead of
-letting the whole agent chain die silently on stale hardcoded IDs.
 The analysis agent and the independent IA review share the same chain:
-PRIMARY first, then the remaining slots cascade as fallbacks. The
-deterministic gate still runs first and remains the security layer.
+PRIMARY first, then FALLBACK_MODEL, then Gemini, then the remaining slots.
+The deterministic gate still runs first and remains the security layer.
 """
 
 import json
 import os
 import subprocess
 import sys
-import time
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
 
 PROVIDER = "opencode"
-WANT_ALIVE = 4
-MIN_ALIVE = 2
-SMOKE_TIMEOUT_S = 90
-SMOKE_PROMPT = "reply with the single word: pong"
 REGISTRY_URL = "https://models.dev/api.json"
-# Un modele mort doit echouer en secondes, pas monopoliser le step. Les
-# smokes tournent par lots paralleles et la phase entiere est bornee: mieux
-# vaut un echec explicite en <6 min qu'un timeout GitHub opaque a 10 min.
-SMOKE_BATCH = 4
-SMOKE_DEADLINE_S = 300
-MAX_CANDIDATES = 12
 
-ENV_SLOTS = ["PRIMARY_MODEL", "FALLBACK_MODEL", "FALLBACK3_MODEL", "FALLBACK4_MODEL"]
+ENV_SLOTS = [
+    "PRIMARY_MODEL",
+    "FALLBACK_MODEL",
+    "FALLBACK3_MODEL",
+    "FALLBACK4_MODEL",
+]
 
 # Qualite modele: famille connue (deepseek v4, glm, ...) en premier, puis
 # contexte, puis ordre alphabetique comme dernier recours. Le tri pur par
@@ -130,33 +122,18 @@ def registry_caps() -> dict[str, int]:
         return {}
 
 
-def smoke(model: str) -> bool:
-    started = time.monotonic()
-    rc, out = run(
-        "opencode", "run", "--print-logs", "--log-level", "error",
-        "--model", model, SMOKE_PROMPT,
-        timeout=SMOKE_TIMEOUT_S,
-    )
-    elapsed = time.monotonic() - started
-    ok = rc == 0 and "pong" in out.lower()
-    print(f"  [{'OK' if ok else 'KO'}] {model} ({elapsed:.0f}s)", flush=True)
-    if not ok:
-        reason = " ".join(out.split())[-400:]
-        print(f"       rc={rc} out={reason!r}", flush=True)
-    return ok
-
-
 def main() -> int:
-    started = time.monotonic()
     ids = live_ids()
     if not ids:
-        print("FAIL: aucun modele live retourne par opencode")
-        return 1
+        print(
+            "WARN: aucun modele live retourne par opencode; "
+            "Gemini prendra le relais",
+            flush=True,
+        )
+        return 0
 
     caps = registry_caps()
-    # Le tri qualite s'applique toujours: si models.dev est injoignable, le
-    # contexte vaut -1 et le nom tranche. Sans ca, l'ordre alphabetique du CLI
-    # remettait les modeles faibles (beam-free) en tete.
+
     def key(mid: str) -> tuple[int, int, str]:
         short = mid.split("/", 1)[-1]
         return (
@@ -166,40 +143,14 @@ def main() -> int:
         )
 
     ids.sort(key=key)
-    ids = ids[:MAX_CANDIDATES]
+    selected = ids[:len(ENV_SLOTS)]
     print("ordre: qualite (deepseek v4 / glm d'abord), puis contexte, puis nom")
-
-    alive: list[str] = []
-    idx = 0
-    while (
-        idx < len(ids)
-        and len(alive) < WANT_ALIVE
-        and time.monotonic() - started < SMOKE_DEADLINE_S
-    ):
-        batch = ids[idx: idx + SMOKE_BATCH]
-        idx += len(batch)
-        with ThreadPoolExecutor(max_workers=len(batch)) as pool:
-            results = list(pool.map(smoke, batch))
-        for mid, ok in zip(batch, results):
-            if ok and len(alive) < WANT_ALIVE:
-                alive.append(mid)
-
-    if len(alive) < WANT_ALIVE:
-        print(
-            f"WARN: seulement {len(alive)} modele(s) vivant(s) en "
-            f"{time.monotonic() - started:.0f}s "
-            f"(cible {WANT_ALIVE}, min {MIN_ALIVE})",
-            flush=True,
-        )
-
-    print(f"vivants: {len(alive)} (min requis: {MIN_ALIVE})")
-    if len(alive) < MIN_ALIVE:
-        print("FAIL: pas assez de modeles vivants, echec volontaire "
-              "(au lieu d'une mort silencieuse en cascade)")
-        return 1
-
-    exports = {slot: alive[i] for i, slot in enumerate(ENV_SLOTS) if i < len(alive)}
-    print("resolution:")
+    print("resolution (sans smoke):")
+    exports = {
+        slot: selected[i]
+        for i, slot in enumerate(ENV_SLOTS)
+        if i < len(selected)
+    }
     for k, v in exports.items():
         print(f"  {k}={v}")
 
