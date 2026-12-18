@@ -541,11 +541,13 @@ def build_review_bundle(reviewable, gate_map, metadata, handoff):
 
 
 def build_command(opencode, model, budget_s=0):
-    command = [opencode, "run", "--model", model]
     if model.startswith("google/"):
-        command.append("--auto")
+        command = [opencode, "run", "--model", model, "--auto"]
     else:
-        command.extend(["--variant", "max", "--thinking", "--auto"])
+        model_arg = model if "#" in model else f"{model}#max"
+        command = [
+            opencode, "run", "--model", model_arg, "--thinking", "--auto"
+        ]
     try:
         with open(
             AI_REVIEW_BUNDLE_FILE, encoding="utf-8", errors="replace"

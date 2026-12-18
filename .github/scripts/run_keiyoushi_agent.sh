@@ -21,10 +21,10 @@ trap cleanup EXIT INT TERM
 
 cleanup
 
-args=(run --model "$MODEL")
 case "$MODEL" in
-  google/*) args+=(--auto) ;;
-  *) args+=(--variant max --thinking --auto) ;;
+  google/*) args=(run --model "$MODEL" --auto) ;;
+  *'#'*) args=(run --model "$MODEL" --thinking --auto) ;;
+  *) args=(run --model "${MODEL}#max" --thinking --auto) ;;
 esac
 args+=(--file "$PROMPT_FILE" -- "Analyze issue #$ISSUE following the procedure in the prompt.")
 

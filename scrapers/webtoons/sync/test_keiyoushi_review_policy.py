@@ -544,13 +544,18 @@ class ModelChainTest(unittest.TestCase):
         self.assertIn("--auto", command)
         self.assertNotIn("--variant", command)
         self.assertNotIn("--thinking", command)
+        self.assertEqual(
+            command[command.index("--model") + 1], "google/gemini"
+        )
 
     def test_other_models_use_analysis_reasoning_flags(self):
         command = review.build_command("/bin/opencode", "opencode/model")
         self.assertIn("--thinking", command)
-        self.assertIn("--variant", command)
-        self.assertIn("max", command)
+        self.assertNotIn("--variant", command)
         self.assertIn("--auto", command)
+        self.assertEqual(
+            command[command.index("--model") + 1], "opencode/model#max"
+        )
 
     def test_command_inlines_bundle_and_forbids_tools(self):
         with tempfile.TemporaryDirectory() as tmp:

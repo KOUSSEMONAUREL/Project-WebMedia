@@ -173,7 +173,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ steps.issue.outputs.issue_number }}
         run: |
-          opencode run --model "$PRIMARY_MODEL" --variant max --thinking --auto \
+          opencode run --model "${PRIMARY_MODEL}#max" --thinking --auto \
             --file "$PROMPT_FILE" \
             -- "Analyze issue #$ISSUE_NUMBER following the procedure in the prompt."
 
@@ -187,7 +187,7 @@ jobs:
           ISSUE_NUMBER: ${{ steps.issue.outputs.issue_number }}
         run: |
           echo "Primary model failed, switching to $FALLBACK_MODEL"
-          opencode run --model "$FALLBACK_MODEL" --variant max --thinking --auto \
+          opencode run --model "${FALLBACK_MODEL}#max" --thinking --auto \
             --file "$PROMPT_FILE" \
             -- "Analyze issue #$ISSUE_NUMBER following the procedure in the prompt."
 
@@ -216,7 +216,7 @@ jobs:
           ISSUE_NUMBER: ${{ steps.issue.outputs.issue_number }}
         run: |
           echo "fallback 2 failed, switching to $FALLBACK3_MODEL"
-          opencode run --model "$FALLBACK3_MODEL" --variant max --thinking --auto \
+          opencode run --model "${FALLBACK3_MODEL}#max" --thinking --auto \
             --file "$PROMPT_FILE" \
             -- "Analyze issue #$ISSUE_NUMBER following the procedure in the prompt."
 
@@ -230,7 +230,7 @@ jobs:
           ISSUE_NUMBER: ${{ steps.issue.outputs.issue_number }}
         run: |
           echo "fallback 3 failed, switching to $FALLBACK4_MODEL"
-          opencode run --model "$FALLBACK4_MODEL" --variant max --thinking --auto \
+          opencode run --model "${FALLBACK4_MODEL}#max" --thinking --auto \
             --file "$PROMPT_FILE" \
             -- "Analyze issue #$ISSUE_NUMBER following the procedure in the prompt."
 
@@ -293,7 +293,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ steps.issue.outputs.issue_number }}
         run: |
-          opencode run --model "$PRIMARY_MODEL" --variant max --thinking --auto \
+          opencode run --model "${PRIMARY_MODEL}#max" --thinking --auto \
             --file "$REVIEW_PROMPT_FILE" \
             -- "Review the PRs listed in $PR_LIST_FILE following the reviewer prompt. Also read the handoff at $HANDOFF_FILE: if close=true but any entry is unresolved (IGNORE due to dead site/anti-bot), you MUST flag FAIL on that PR list. Independently verify, like a human senior engineer would: fetch the site HTML and check the new selectors extract real links."
         shell: bash
@@ -323,7 +323,7 @@ jobs:
           ISSUE_NUMBER: ${{ steps.issue.outputs.issue_number }}
         run: |
           echo "fallback 2 failed, switching to $FALLBACK3_MODEL"
-          opencode run --model "$FALLBACK3_MODEL" --variant max --thinking --auto \
+          opencode run --model "${FALLBACK3_MODEL}#max" --thinking --auto \
             --file "$REVIEW_PROMPT_FILE" \
             -- "Review the PRs listed in $PR_LIST_FILE and handoff at $HANDOFF_FILE following the reviewer prompt. Verify selectors against live site HTML. Flag close:true with unresolved IGNORE entries."
 
@@ -337,7 +337,7 @@ jobs:
           ISSUE_NUMBER: ${{ steps.issue.outputs.issue_number }}
         run: |
           echo "fallback 3 failed, switching to $FALLBACK4_MODEL"
-          opencode run --model "$FALLBACK4_MODEL" --variant max --thinking --auto \
+          opencode run --model "${FALLBACK4_MODEL}#max" --thinking --auto \
             --file "$REVIEW_PROMPT_FILE" \
             -- "Review the PRs listed in $PR_LIST_FILE and handoff at $HANDOFF_FILE following the reviewer prompt. Verify selectors against live site HTML. Flag close:true with unresolved IGNORE entries."
 

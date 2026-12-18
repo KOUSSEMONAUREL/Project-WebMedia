@@ -2,7 +2,8 @@
 """Resolve live opencode models at job start. No hardcoded model IDs.
 
 Pipeline:
-  1. `opencode models opencode` -> actually served right now (live truth).
+  1. `opencode models` -> provider models actually served right now
+     (live truth; filter on PROVIDER, no positional argument for CLI v2).
   2. models.dev registry -> capabilities (free + tool_call) + context ranking.
   3. Smoke-test candidates in order (`opencode run --model X "ping"`),
      in small parallel batches with a short timeout and a global deadline:
@@ -90,11 +91,15 @@ def run(*args: str, timeout: int = 60) -> tuple[int, str]:
 
 
 def live_ids() -> list[str]:
-    rc, out = run("opencode", "models", PROVIDER, timeout=60)
+    rc, out = run("opencode", "models", timeout=60)
     if rc != 0:
-        print(f"WARN: `opencode models {PROVIDER}` failed:\n{out[-500:]}")
+        print(f"WARN: `opencode models` failed:\n{out[-500:]}")
         return []
-    ids = [ln.strip() for ln in out.splitlines() if "/" in ln.strip()]
+    prefix = f"{PROVIDER}/"
+    ids = [
+        ln.strip() for ln in out.splitlines()
+        if ln.strip().startswith(prefix)
+    ]
     # dedup, keep order
     seen: set[str] = set()
     uniq = [i for i in ids if not (i in seen or seen.add(i))]
@@ -128,7 +133,7 @@ def registry_caps() -> dict[str, int]:
 def smoke(model: str) -> bool:
     started = time.monotonic()
     rc, out = run(
-        "opencode", "run", "--print-logs", "--log-level", "ERROR",
+        "opencode", "run", "--print-logs", "--log-level", "error",
         "--model", model, SMOKE_PROMPT,
         timeout=SMOKE_TIMEOUT_S,
     )
