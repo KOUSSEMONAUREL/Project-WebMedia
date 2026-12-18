@@ -1,0 +1,39 @@
+name: Temporary Gemini key-1 probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Verifier GOOGLE_KEY_1 avec le mode standalone
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Installer opencode
+        run: |
+          curl -fsSL https://opencode.ai/install | bash
+          export PATH="$HOME/.opencode/bin:$PATH"
+          opencode --version
+
+      - name: Tester GOOGLE_KEY_1 et le modele Gemini
+        env:
+          GOOGLE_GENERATIVE_AI_API_KEY: ${{ secrets.GOOGLE_KEY_1 }}
+        run: |
+          export PATH="$HOME/.opencode/bin:$PATH"
+          if [ -z "$GOOGLE_GENERATIVE_AI_API_KEY" ]; then
+            echo "GOOGLE_KEY_1 absent"
+            exit 1
+          fi
+          echo "GOOGLE_KEY_1 present"
+          set +e
+          timeout 120s opencode run --standalone --print-logs --log-level error \
+            --model google/gemini-3.5-flash-lite \
+            "Reply with exactly: pong"
+          rc=$?
+          echo "gemini_rc=$rc"
+          exit "$rc"
