@@ -45,7 +45,7 @@ export abstract class MadaraScraper extends BaseScraper {
   protected readonly mangaDetailsSelectorDescription: string = "div.description-summary div.summary__content, div.summary_content div.post-content_item > h5 + div, div.summary_content div.manga-excerpt";
   protected readonly mangaDetailsSelectorThumbnail: string = "div.summary_image img";
   protected readonly mangaDetailsSelectorGenre: string = "div.genres-content a";
-  protected readonly mangaDetailsSelectorTag = "div.tags-content a";
+  protected readonly mangaDetailsSelectorTag: string = "div.tags-content a";
 
   protected readonly seriesTypeSelector: string = ".post-content_item:contains(Type) .summary-content";
   protected readonly altNameSelector: string = ".post-content_item:contains(Alt) .summary-content";
