@@ -116,7 +116,8 @@ export class ScanMangaScraper extends BaseScraper {
 
       // La vignette est dans le <img> voisin, pas dans l'ancre.
       const $tile = $el.closest('div');
-      const thumb = $tile.find('img').first().attr('src') ?? '';
+      const $img = $tile.find('img').first();
+      const thumb = $img.attr('data-original') ?? $img.attr('src') ?? '';
 
       mangas.push({
         title,
