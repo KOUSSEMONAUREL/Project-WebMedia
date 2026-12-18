@@ -34,13 +34,18 @@ jobs:
           echo "google_count=$(grep -c '^google/' /tmp/probe-models.txt || true)"
           grep '^google/' /tmp/probe-models.txt | head -20 || true
           echo "opencode_count=$(grep -c '^opencode/' /tmp/probe-models.txt || true)"
-          echo "--- run standalone gemini ---"
-          set +e
-          timeout 120s opencode run --standalone \
-            --model google/gemini-flash-latest \
-            "Reply with exactly: pong" > /tmp/probe-gemini.txt 2>&1
-          gemini_rc=$?
-          set -e
-          echo "gemini_run_rc=$gemini_rc"
-          tail -c 1500 /tmp/probe-gemini.txt
-          exit "$gemini_rc"
+          for model in \
+            google/gemini-3.8-flash \
+            google/gemini-3.6-flash \
+            google/gemini-3.5-flash-lite \
+            google/gemini-2.5-flash-lite; do
+            echo "--- run standalone $model ---"
+            out="/tmp/probe-${model//\//_}.txt"
+            set +e
+            timeout 75s opencode run --standalone --model "$model" \
+              "Reply with exactly: pong" > "$out" 2>&1
+            rc=$?
+            set -e
+            echo "rc_${model}=$rc"
+            tail -c 800 "$out"
+          done
