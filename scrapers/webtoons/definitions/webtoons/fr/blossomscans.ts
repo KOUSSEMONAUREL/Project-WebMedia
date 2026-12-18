@@ -7,16 +7,22 @@ interface SeriesListResponse {
 }
 
 interface SeriesSummary {
+  id?: string;
   slug: string;
   title: string;
   cover?: string | null;
 }
 
 interface SeriesDetails extends SeriesSummary {
+  id?: string;
   synopsis?: string | null;
+  altTitle?: string | null;
+  originalName?: string | null;
   status?: string | null;
   author?: string | null;
   artist?: string | null;
+  adultContent?: boolean;
+  team?: string[] | null;
   genres?: { name: string }[];
   chapters: SeriesChapter[];
 }
@@ -39,9 +45,9 @@ interface SeriesChapter {
  * (`isPremium` avec `freeAt` futur) sont masques comme le defaut upstream.
  */
 export class BlossomScansScraper extends BaseScraper {
-  readonly name = 'Blossom Scans';
-  readonly baseUrl = 'https://blossom-scans.fr';
-  readonly lang = 'fr';
+  readonly name = 'Blossom Scans' as string;
+  readonly baseUrl = 'https://blossom-scans.fr' as string;
+  readonly lang = 'fr' as string;
 
   private static readonly PAGE_SIZE = 36;
 
@@ -50,7 +56,7 @@ export class BlossomScansScraper extends BaseScraper {
   }
 
   async getLatest(page = 1): Promise<SearchResult> {
-    return this.seriesPage(page, 'recents');
+    return this.seriesPage(page, 'recent');
   }
 
   async getSearch(query: string, page = 1): Promise<SearchResult> {
@@ -59,10 +65,19 @@ export class BlossomScansScraper extends BaseScraper {
 
   async getMangaDetails(mangaUrl: string): Promise<Partial<Manga>> {
     const details = await this.fetchDetails(this.seriesSlug(mangaUrl));
+    const altTitles = [
+      details.originalName,
+      ...(details.altTitle?.split(/[,•·]/) ?? []),
+    ].map(title => title?.trim()).filter((title): title is string => Boolean(title));
+    const uniqueAltTitles = Array.from(new Set(altTitles)).filter(title => title.toLowerCase() !== details.title.trim().toLowerCase());
+    const description = [
+      details.synopsis?.trim(),
+      uniqueAltTitles.length ? `Titres alternatifs : ${uniqueAltTitles.join(', ')}` : '',
+    ].filter(Boolean).join('\n\n');
     return {
-      title: details.title,
+      title: details.title.trim(),
       thumbnailUrl: this.imageUrl(details.cover),
-      description: details.synopsis ?? undefined,
+      description: description || undefined,
       author: details.author ?? undefined,
       artist: details.artist ?? undefined,
       genre: (details.genres ?? []).map(genre => genre.name).join(', ') || undefined,
@@ -82,6 +97,7 @@ export class BlossomScansScraper extends BaseScraper {
           name: title ? `Chapitre ${number} - ${title}` : `Chapitre ${number}`,
           url: this.absUrl(`/serie/${slug}/chapitre/${encodeURIComponent(number)}`),
           chapterNumber: chapter.number,
+          scanlator: (details.team ?? []).join(', ') || undefined,
           dateUpload: this.parseDate(chapter.publishedAt),
         };
       });
@@ -162,7 +178,7 @@ export class BlossomScansScraper extends BaseScraper {
     switch (status?.toLowerCase()) {
       case 'ongoing': return 1;
       case 'completed': return 0;
-      case 'hiatus': return 2;
+      case 'hiatus': return 3;
       default: return 3;
     }
   }
@@ -170,7 +186,7 @@ export class BlossomScansScraper extends BaseScraper {
   private parseDate(value?: string | null): number | undefined {
     if (!value) return undefined;
     const time = Date.parse(value);
-    return Number.isFinite(time) ? Math.floor(time / 1000) : undefined;
+    return Number.isFinite(time) ? time : undefined;
   }
 
   private imageUrl(source?: string | null): string {
