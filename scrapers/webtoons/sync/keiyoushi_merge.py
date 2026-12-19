@@ -213,8 +213,18 @@ def issue_body() -> str:
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
+def cycle_is_complete(pr_list, merged, changes, noops, skipped) -> bool:
+    noop_only_cycle = not pr_list and changes == [] and bool(noops)
+    all_merged = (
+        (bool(pr_list) and len(merged) == len(pr_list))
+        or noop_only_cycle
+    )
+    return all_merged and not skipped
+
+
 def main() -> None:
     close = False
+    handoff = None
     try:
         handoff = json.load(open(HANDOFF, encoding="utf-8"))
         close = (
@@ -225,6 +235,10 @@ def main() -> None:
         pass
 
     summary = summary_from_handoff()
+    changes = (
+        handoff.get("changes")
+        if isinstance(handoff, dict) else None
+    )
     coverage_note = ""
     coverage_deferred: list[str] = []
     if close:
@@ -426,7 +440,6 @@ def main() -> None:
         parts.extend(unreviewed)
         parts.append("")
 
-    all_merged = bool(pr_list) and len(merged) == len(pr_list)
     noops = noop_changes()
     if noops:
         parts.append("## Extensions sans changement de code (no-op declare)")
@@ -459,13 +472,17 @@ def main() -> None:
     if body:
         comment_issue(body + "\n\n" + summary)
 
-    # L'issue ne se ferme que si le cycle est complet: toutes les PRs
-    # soumises sont mergees ET aucune extension n'a ete ecartee.
-    cycle_complete = all_merged and not skipped
+    cycle_complete = cycle_is_complete(
+        pr_list, merged, changes, noops, skipped
+    )
     if close and cycle_complete:
+        close_note = (
+            f"Issue traitee: toutes les PRs mergees ({reviewer_label} OK)."
+            if pr_list
+            else "Issue traitee: aucun changement de code requis (no-op documente)."
+        )
         run("gh", "issue", "close", str(ISSUE), "--repo", REPO,
-            "--comment",
-            f"Issue traitee: toutes les PRs mergees ({reviewer_label} OK).")
+            "--comment", close_note)
 
     print(json.dumps({
         "ok": True,

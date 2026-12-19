@@ -211,6 +211,13 @@ def main() -> None:
                     "close=true dans le handoff mais aucune PR listee et "
                     "aucun no-op declare: rien n'a ete soumis."
                 )
+            elif (
+                close and noops and changes == [] and state != "CLOSED"
+            ):
+                problems.append(
+                    "Toutes les entrees sont no-op mais l'issue #"
+                    f"{ISSUE} est restee ouverte (le merge aurait du la fermer)."
+                )
         else:
             gate = load_json(REVIEW_FILE)
             if not isinstance(gate, dict):

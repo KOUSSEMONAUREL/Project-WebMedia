@@ -40,12 +40,12 @@ class TestVerifyNoops(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(value, handle)
 
-    def _run(self):
+    def _run(self, state="OPEN"):
         def fake_gh(*args):
             if args[:2] == ("issue", "view"):
                 field = args[args.index("--json") + 1]
                 if field == "state":
-                    return cp("OPEN\n")
+                    return cp(state + "\n")
                 if field == "body":
                     return cp(self.issue_body)
             return cp("", 1)
@@ -70,8 +70,23 @@ class TestVerifyNoops(unittest.TestCase):
             "skipped": [],
             "noops": [{"ext": "webtoons", "reason": "NO_IMPACT: filtre"}],
         })
-        comment = self._run()
+        comment = self._run("CLOSED")
         comment.assert_not_called()
+
+    def test_close_true_noop_with_open_issue_fails(self):
+        self._write(self.handoff, {
+            "issue": 698,
+            "close": True,
+            "summary_md": self.summary,
+            "changes": [],
+        })
+        self._write(self.skipped, {
+            "skipped": [],
+            "noops": [{"ext": "webtoons", "reason": "NO_IMPACT: filtre"}],
+        })
+        with self.assertRaises(SystemExit) as raised:
+            self._run("OPEN")
+        self.assertEqual(raised.exception.code, 1)
 
     def test_claimed_change_without_pr_still_fails(self):
         self._write(self.handoff, {

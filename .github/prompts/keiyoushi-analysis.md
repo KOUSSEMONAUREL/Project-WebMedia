@@ -97,13 +97,27 @@ timeout. Work in **bounded passes**, never as one unbounded A-to-Z sweep:
 - If you cannot prove an entry is handled from the comment, check whether a PR
   exists for `fix/keiyoushi-<issue>-<ext>` in any state. If it does and it is not
   a `FAIL`, skip it and record `DEJA_TRAITE` in `summary_md`.
+- **Already-handled entries are still mandatory in the summary.** For every
+  extension in the issue body table that is not in this run's `changes` (already
+  merged, `PASS`, `HOLD`, or no code change), add a row to `summary_md` and an
+  entry to `noops` with the real justification. For a merged PR, prove the
+  number first:
+  ```bash
+  gh pr list --state merged --head "fix/keiyoushi-$ISSUE_NUMBER-$ext" \
+    --json number,url,mergedAt --limit 1
+  ```
+  then write `DEJA_TRAITE: PR #<number> mergee` in `noops` and a matching row
+  in `summary_md`. The independent verifier rejects `close: true` when any
+  extension from the issue body table is absent from `summary_md`, even if that
+  extension was handled in an earlier run. Never invent a PR number.
 - **Write the handoff after each completed entry** with `"close": false`. That
   file is the recovery point if this model dies; the next model will continue
   from it. Only the final write may set `close: true`.
 - `close: true` is allowed only when **every** issue entry is resolved in this
-  handoff or already merged/PASS/HOLD in the latest comment, and no entry is
-  `FAIL` or unprocessed. A deliberately bounded pass sets `close: false` and
-  lists the remaining entries under `### Reste a traiter`.
+  handoff or already merged/PASS/HOLD in the latest comment, **and every such
+  entry appears as a row in `summary_md`**, and no entry is `FAIL` or
+  unprocessed. A deliberately bounded pass sets `close: false` and lists the
+  remaining entries under `### Reste a traiter`.
 - Run the full `batch_test.ts` at most **once per pass**, at the end. Use the
   targeted scraper for each entry.
 - Phase 0 is a quick sanity check, not a second project. Spend no more than
@@ -423,13 +437,16 @@ Rules for the handoff:
   | Extension | Status | Verdict | Justification |
   |---|---|---|---|
   | fr/scanmanga | :red_circle: CRITIQUE | NO_IMPACT | ... |
+  | all/mitaku | :red_circle: CRITIQUE | DEJA_TRAITE | PR #814 mergee |
   The extension with its language prefix MUST be the first column; never swap Extension
-  and Status. Then add the intended changes. Never invent PR numbers, URLs, or branch
-  names: the execution script opens the PRs and posts their real links. Write it as final
-  text ready to post.
+  and Status. Every extension from the issue body table MUST have a row when `close` is
+  `true`, including extensions already merged in an earlier run. Then add the intended
+  changes. Never invent PR numbers, URLs, or branch names: the execution script opens
+  the PRs and posts their real links. Write it as final text ready to post.
 - `close`: `true` only when every entry has a final verdict (BUILD/ADAPT merged or change
-  submitted, or NO_IMPACT/IGNORE/KEEP documented), **and** you did not defer entries
-  because of the run budget. `IGNORE` — proven dead, login-walled or SPA-only — is a
+  submitted, or NO_IMPACT/IGNORE/KEEP/DEJA_TRAITE documented in `summary_md` and `noops`),
+  that every extension from the issue body table is present in `summary_md`, **and** you
+  did not defer entries because of the run budget. `IGNORE` — proven dead, login-walled or SPA-only — is a
   resolved verdict: nothing more we can do with that source, so it does not block
   `close: true`. A BUILD/ADAPT submitted with only a CI network caveat
   (`LIVE_UNVERIFIED: CI challenge`) is still submitted: it does not block `close: true`;
