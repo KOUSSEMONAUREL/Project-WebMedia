@@ -360,8 +360,11 @@ For every change (ADAPT, BUILD, REMOVE), edit the working tree. No git.
 
 ### Phase 6 — Handoff (your only output)
 
-Write the machine-readable handoff to **`$HANDOFF_FILE`** (a JSON file). It contains
-everything the execution step needs:
+Write the machine-readable handoff to **`$HANDOFF_FILE`**, which in this workflow is
+exactly `/tmp/keiyoushi_handoff.json` (underscore between `keiyoushi` and `handoff`).
+Always expand `"$HANDOFF_FILE"`; never write `/tmp/keiyoushi-handoff.json` and never
+create a `keiyoushi*.json` file at the repository root. It contains everything the
+execution step needs:
 
 ```json
 {
@@ -419,8 +422,11 @@ Rules for the handoff:
 - `summary_md` is the synthesis comment posted on the issue:
   | Extension | Status | Verdict | Justification |
   |---|---|---|---|
-  plus the intended changes. Never invent PR numbers, URLs, or branch names: the execution
-  script opens the PRs and posts their real links. Write it as final text ready to post.
+  | fr/scanmanga | :red_circle: CRITIQUE | NO_IMPACT | ... |
+  The extension with its language prefix MUST be the first column; never swap Extension
+  and Status. Then add the intended changes. Never invent PR numbers, URLs, or branch
+  names: the execution script opens the PRs and posts their real links. Write it as final
+  text ready to post.
 - `close`: `true` only when every entry has a final verdict (BUILD/ADAPT merged or change
   submitted, or NO_IMPACT/IGNORE/KEEP documented), **and** you did not defer entries
   because of the run budget. `IGNORE` — proven dead, login-walled or SPA-only — is a

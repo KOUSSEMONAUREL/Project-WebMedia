@@ -125,7 +125,10 @@ For every ADAPT verdict, edit the working tree. No git.
 
 ### Phase 4 — Handoff (your only output)
 
-Write the machine-readable handoff to **`$HANDOFF_FILE`** (a JSON file):
+Write the machine-readable handoff to **`$HANDOFF_FILE`**, which in this workflow is
+exactly `/tmp/scraper_handoff.json` (underscore between `scraper` and `handoff`). Always
+expand `"$HANDOFF_FILE"`; never write `/tmp/scraper-handoff.json` and never create a
+`scraper*.json` file at the repository root:
 
 ```json
 {
