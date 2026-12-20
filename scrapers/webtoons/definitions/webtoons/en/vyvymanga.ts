@@ -8,16 +8,16 @@ export class VyvyMangaScraper extends BaseScraper {
 
   async getPopular(page = 1): Promise<SearchResult> {
     const url = page === 1 ? '/search' : `/search?page=${page}`;
-    return this.parseMangasPage((await this.get(url)).data);
+    return this.parseMangasPage((await this.get(url, { headers: { Cookie: 'design=v2' } })).data);
   }
 
   async getLatest(page = 1): Promise<SearchResult> {
     const url = `/search?sort=updated_at${page === 1 ? '' : `&page=${page}`}`;
-    return this.parseMangasPage((await this.get(url)).data);
+    return this.parseMangasPage((await this.get(url, { headers: { Cookie: 'design=v2' } })).data);
   }
 
   async getSearch(query: string, page = 1): Promise<SearchResult> {
-    return this.parseMangasPage((await this.get('/search', { params: { q: query, page } })).data);
+    return this.parseMangasPage((await this.get('/search', { headers: { Cookie: 'design=v2' }, params: { q: query, page } })).data);
   }
 
   async getMangaDetails(mangaUrl: string): Promise<Partial<Manga>> {
@@ -88,12 +88,15 @@ export class VyvyMangaScraper extends BaseScraper {
   private parseMangasPage(html: string): SearchResult {
     const $ = this.$(html);
     const mangas: Manga[] = [];
-    $('.comic-item').each((_, el) => {
-      const href = $(el).find('a').first().attr('href') ?? '';
-      const title = $(el).find('.comic-title').first().text().trim();
-      const thumb = $(el).find('.comic-image img.image.lozad').first().attr('data-src') || '';
+    $('.book-list .comic-card > a').each((_, el) => {
+      const href = $(el).attr('href') ?? '';
+      const title = $(el).find('h3').first().text().trim();
+      const cover = $(el).find('img.v2-cover').first();
+      const thumb = cover.attr('data-src') || cover.attr('src') || '';
       if (href && title) {
-        mangas.push({ title, url: this.absUrl(href), thumbnailUrl: this.absUrl(thumb), lang: this.lang });
+        const pathSegments = new URL(this.absUrl(href)).pathname.split('/').filter(Boolean);
+        const mangaUrl = pathSegments.length >= 2 ? `/manga/${pathSegments[1]}` : href;
+        mangas.push({ title, url: this.absUrl(mangaUrl), thumbnailUrl: this.absUrl(thumb), lang: this.lang });
       }
     });
     return { mangas, hasNextPage: $('[rel=next]').length > 0 };
