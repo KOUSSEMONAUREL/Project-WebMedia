@@ -740,7 +740,9 @@ export default function EpisodePlayer({ mediaId, tmdbId, initialEpisodes }: Epis
                 const isCurrent =
                   selectedEpisode.season === episode.season &&
                   selectedEpisode.number === episode.number;
-                const status = fluxStatus[fluxKey(episode.season, episode.number)];
+                const status = fluxOnly
+                  ? fluxStatus[fluxKey(episode.season, episode.number)]
+                  : undefined;
 
                 return (
                   <button
