@@ -1,10 +1,11 @@
 import axios from 'axios';
 import { createDbClient } from '../db/client.js';
-import { medias, episodes } from '../db/neon/schema.js';
+import { medias, episodes, liens } from '../db/neon/schema.js';
 import { eq, and } from 'drizzle-orm';
 import { batchCheckExisting, notifyBrainBatch } from '../utils/batch-import.js';
 import { runScanner, TokenBucket } from '../utils/api-scanner.js';
 import type { ScannerConfig, ProcessContext, FetchResult } from '../utils/api-scanner.js';
+import { selectCanonicalEpisodes } from '../utils/episode-dedupe.js';
 import { createLog } from '../utils/log.js';
 
 const TMDB_API_BASE = 'https://api.themoviedb.org/3';
@@ -78,6 +79,13 @@ async function importEpisodesForSerie(db: any, apiKey: string, tmdbId: number, m
         if (!detailRes) return;
 
         const seasons: any[] = (detailRes.data.seasons || []).filter((s: any) => s.season_number > 0);
+        const existingEpisodes = await db.select().from(episodes).where(eq(episodes.mediaId, mediaId));
+        const existingLinks = await db.select({
+            episodeId: liens.episodeId,
+            isActive: liens.isActive,
+        }).from(liens).where(eq(liens.mediaId, mediaId));
+        const canonicalByKey = selectCanonicalEpisodes(existingEpisodes, existingLinks);
+        const now = new Date();
 
         for (const season of seasons) {
             const seasonNum = season.season_number;
@@ -89,19 +97,57 @@ async function importEpisodesForSerie(db: any, apiKey: string, tmdbId: number, m
             const epItems: any[] = epRes.data.episodes || [];
             if (epItems.length === 0) continue;
 
-            const episodeValues = epItems.map((ep: any) => ({
-                mediaId,
-                seasonNumber: seasonNum,
-                episodeNumber: ep.episode_number,
-                title: ep.name,
-                synopsis: ep.overview,
-                airDate: ep.air_date ? new Date(ep.air_date) : null,
-                thumbnailUrl: ep.still_path ? `https://image.tmdb.org/t/p/w300${ep.still_path}` : null,
-                duration: ep.runtime || null,
-            }));
+            const toInsert: any[] = [];
+            let updatedCount = 0;
 
-            await db.insert(episodes).values(episodeValues).onConflictDoNothing();
-            log.info(`S${seasonNum}: ${epItems.length} episodes`);
+            for (const ep of epItems) {
+                const episodeNumber = ep.episode_number;
+                const title = ep.name ?? null;
+                const synopsis = ep.overview ?? null;
+                const airDate = ep.air_date ? new Date(ep.air_date) : null;
+                const thumbnailUrl = ep.still_path ? `https://image.tmdb.org/t/p/w300${ep.still_path}` : null;
+                const duration = ep.runtime || null;
+                const existing = canonicalByKey.get(`${seasonNum}:${episodeNumber}`);
+
+                if (existing) {
+                    const existingAirDate = existing.airDate ? new Date(existing.airDate).getTime() : null;
+                    const nextAirDate = airDate ? airDate.getTime() : null;
+                    const changed =
+                        existing.title !== title ||
+                        existing.synopsis !== synopsis ||
+                        existingAirDate !== nextAirDate ||
+                        existing.thumbnailUrl !== thumbnailUrl ||
+                        existing.duration !== duration;
+
+                    if (changed) {
+                        await db.update(episodes).set({
+                            title,
+                            synopsis,
+                            airDate,
+                            thumbnailUrl,
+                            duration,
+                            updatedAt: now,
+                        }).where(eq(episodes.id, existing.id));
+                        updatedCount++;
+                    }
+                } else {
+                    toInsert.push({
+                        mediaId,
+                        seasonNumber: seasonNum,
+                        episodeNumber,
+                        title,
+                        synopsis,
+                        airDate,
+                        thumbnailUrl,
+                        duration,
+                    });
+                }
+            }
+
+            if (toInsert.length > 0) {
+                await db.insert(episodes).values(toInsert).onConflictDoNothing();
+            }
+            log.info(`S${seasonNum}: ${epItems.length} episodes${updatedCount ? ` (${updatedCount} mis a jour)` : ''}`);
         }
     } catch (err: any) {
         log.warn(`Episode error for TMDB ${tmdbId}: ${err.message}`);

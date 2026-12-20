@@ -6,6 +6,7 @@ import { medias, episodes, liens } from '../db/turso/schema';
 import { medias as neonMedias } from '../db/neon/schema';
 import { eq, desc, asc, and, or, like, gte, lte, sql, ne, inArray, isNotNull, notLike } from 'drizzle-orm';
 import { memoryGet, memoryPut, runInBackground } from '../lib/cache';
+import { dedupeEpisodes } from '../lib/dedupe-episodes';
 
 type Bindings = {
     KV: KVNamespace;
@@ -461,7 +462,7 @@ mediaRoutes.get('/:type/:slug', async (c) => {
         c.header('Cache-Control', 'public, max-age=60');
         return c.json({
             success: true,
-            data: { ...media, episodes: mediaEpisodes, links: mediaLiens, similar },
+            data: { ...media, episodes: dedupeEpisodes(mediaEpisodes, mediaLiens), links: mediaLiens, similar },
             source: 'turso'
         });
     } catch (error: any) {
