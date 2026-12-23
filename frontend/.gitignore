@@ -44,3 +44,6 @@ public/data/search-index.json
 
 # vercel output
 .vercel
+
+# cloudflare generated types
+.cloudflare/
