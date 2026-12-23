@@ -1,10 +1,12 @@
 import { MiddlewareHandler } from 'hono';
+import { getRateLimitClientIp } from '../lib/client-ip';
 
 export const rateLimit = (limit: number, windowSeconds: number): MiddlewareHandler => {
     return async (c, next) => {
         if (c.req.method === 'OPTIONS') return await next();
 
-        const ip = c.req.header('cf-connecting-ip') || c.req.header('x-real-ip') || c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || '127.0.0.1';
+        const ip = getRateLimitClientIp(c.req.raw.headers);
+        if (!ip) return await next();
         const url = c.env.UPSTASH_REDIS_REST_URL;
         const token = c.env.UPSTASH_REDIS_REST_TOKEN;
 
