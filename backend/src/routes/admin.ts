@@ -17,6 +17,22 @@ type Variables = {
     session: { userId: string };
 };
 
+type JsonObject = Record<string, unknown>;
+
+type MediaCreateBody = {
+    id?: string;
+    type?: string;
+    title?: string;
+    slug?: string;
+    synopsis?: string | null;
+    year?: number | null;
+    poster_url?: string | null;
+    backdrop_url?: string | null;
+    rating?: number | null;
+    status?: string | null;
+    genres?: string | null;
+};
+
 function getTursoClient(c: any): { client: import('@libsql/client').Client; url: string } | null {
   const tursoUrl = c.env?.TURSO_DATABASE_URL || process.env.TURSO_DATABASE_URL || '';
   const tursoToken = c.env?.TURSO_AUTH_TOKEN || process.env.TURSO_AUTH_TOKEN || '';
@@ -116,7 +132,7 @@ adminRoutes.put('/medias/:id', async (c) => {
         const db = getTursoClient(c);
         if (!db) return c.json({ error: 'No DB' }, 500);
         const id = c.req.param('id');
-        const body = await c.req.json();
+        const body = await c.req.json<JsonObject>();
         console.log('[admin-audit]', JSON.stringify({ action: 'update-media', mediaId: id, fields: Object.keys(body), userId: adminUser?.id, userEmail: adminUser?.email, timestamp: new Date().toISOString() }));
 
         const setClauses: string[] = [];
@@ -159,7 +175,7 @@ adminRoutes.post('/medias', async (c) => {
         const adminUser = c.get('user');
         const db = getTursoClient(c);
         if (!db) return c.json({ error: 'No DB' }, 500);
-        const body = await c.req.json();
+        const body = await c.req.json<MediaCreateBody>();
         console.log('[admin-audit]', JSON.stringify({ action: 'create-media', mediaId: body.id, title: body.title, userId: adminUser?.id, userEmail: adminUser?.email, timestamp: new Date().toISOString() }));
         if (!body.id || !body.title || !body.type) {
             return c.json({ error: 'id, title, type required' }, 400);
@@ -208,7 +224,7 @@ adminRoutes.put('/episodes/:id', async (c) => {
         const db = getTursoClient(c);
         if (!db) return c.json({ error: 'No DB' }, 500);
         const id = c.req.param('id');
-        const body = await c.req.json();
+        const body = await c.req.json<JsonObject>();
         console.log('[admin-audit]', JSON.stringify({ action: 'update-episode', episodeId: id, fields: Object.keys(body), userId: adminUser?.id, userEmail: adminUser?.email, timestamp: new Date().toISOString() }));
 
         const setClauses: string[] = [];
@@ -264,7 +280,7 @@ adminRoutes.put('/liens/:id', async (c) => {
         const db = getTursoClient(c);
         if (!db) return c.json({ error: 'No DB' }, 500);
         const id = c.req.param('id');
-        const body = await c.req.json();
+        const body = await c.req.json<JsonObject>();
         console.log('[admin-audit]', JSON.stringify({ action: 'update-lien', lienId: id, fields: Object.keys(body), userId: adminUser?.id, userEmail: adminUser?.email, timestamp: new Date().toISOString() }));
 
         const setClauses: string[] = [];
