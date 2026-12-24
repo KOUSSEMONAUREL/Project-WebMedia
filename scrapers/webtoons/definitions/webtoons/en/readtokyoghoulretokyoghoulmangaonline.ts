@@ -5,14 +5,13 @@ export class ReadtokyoghoulretokyoghoulmangaonlineScraper extends MangaCatalogSc
   constructor() {
     super('Read Tokyo Ghoul Re & Tokyo Ghoul Manga Online', 'https://ww12.tokyoghoulre.com', 'en');
     this.sourceList = [
-      { name: 'Tokyo Ghoul', url: `${this.baseUrl}/manga/tokyo-ghoul/` },
-      { name: 'Tokyo Ghoul Jack', url: `${this.baseUrl}/manga/tokyo-ghoul-jack/` },
-      { name: 'Tokyo Ghoul: re Colored', url: `${this.baseUrl}/manga/tokyo-ghoulre-colored/` },
-      { name: 'Gorilla', url: `${this.baseUrl}/manga/this-gorilla-will-die-in-1-day/` },
-      { name: 'Zakki', url: `${this.baseUrl}/manga/tokyo-ghoul-zakki/` },
-      { name: 'Light Novel', url: `${this.baseUrl}/manga/tokyo-ghoul-re-light-novels/` },
-      { name: 'Choujin X', url: `${this.baseUrl}/manga/choujin-x/` },
-      { name: 'Tokyo Ghoul re', url: `${this.baseUrl}/manga/tokyo-ghoulre/` },
+      { name: 'Tokyo Ghoul', slug: 'tokyo-ghoul' },
+      { name: 'Tokyo Ghoul Jack', slug: 'tokyo-ghoul-jack' },
+      { name: 'Gorilla', slug: 'this-gorilla-will-die-in-1-day' },
+      { name: 'Zakki', slug: 'tokyo-ghoul-zakki' },
+      { name: 'Light Novel', slug: 'tokyo-ghoul-re-light-novels' },
+      { name: 'Choujin X', slug: 'choujin-x' },
+      { name: 'Tokyo Ghoul re', slug: 'tokyo-ghoulre' },
     ];
   }
 }

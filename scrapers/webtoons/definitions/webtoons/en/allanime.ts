@@ -18,6 +18,18 @@ interface MangaDetails extends SearchManga {
   availableChaptersDetail?: { sub?: string[] };
 }
 
+interface EpisodeInfo {
+  episodeIdNum: number;
+  notes?: string | null;
+  uploadDates?: { sub?: string | null } | null;
+  thumbnails?: string[] | null;
+}
+
+interface UpdateResponse {
+  manga?: MangaDetails | null;
+  episodeInfos?: EpisodeInfo[] | null;
+}
+
 const POPULAR_QUERY = `query ($type: VaildPopularTypeEnumType!, $size: Int!, $page: Int, $dateRange: Int, $allowAdult: Boolean, $allowUnknown: Boolean) {
   queryPopular(type: $type, size: $size, dateRange: $dateRange, page: $page, allowAdult: $allowAdult, allowUnknown: $allowUnknown) {
     recommendations { anyCard { _id name thumbnail englishName } }
@@ -30,9 +42,12 @@ const SEARCH_QUERY = `query ($search: SearchInput, $size: Int, $page: Int, $tran
   }
 }`;
 
-const UPDATE_QUERY = `query ($id: String!, $search: SearchInput) {
+const UPDATE_QUERY = `query ($id: String!, $showId: String!, $search: SearchInput) {
   manga(_id: $id, search: $search) {
     _id name thumbnail description authors genres tags status altNames englishName availableChaptersDetail
+  }
+  episodeInfos(showId: $showId, episodeNumStart: 0, episodeNumEnd: 9999) {
+    episodeIdNum notes uploadDates thumbnails
   }
 }`;
 
@@ -40,6 +55,8 @@ function parseStatus(status: string | null | undefined): MangaStatus {
   if (!status) return undefined;
   if (status.toLowerCase().includes('releasing')) return 1;
   if (status.toLowerCase().includes('finished')) return 0;
+  if (status.toLowerCase().includes('cancelled')) return 2;
+  if (status.toLowerCase().includes('not yet released')) return 3;
   return undefined;
 }
 
@@ -50,6 +67,7 @@ export class AllAnimeScraper extends BaseScraper {
 
   private readonly apiUrl = 'https://api.mkissa.net/api';
   private readonly limit = 20;
+  private readonly buildId = '194';
 
   async getPopular(page = 1): Promise<SearchResult> {
     const data = await this.query<{
@@ -94,8 +112,9 @@ export class AllAnimeScraper extends BaseScraper {
   async getMangaDetails(mangaUrl: string): Promise<Partial<Manga>> {
     const id = this.mangaId(mangaUrl);
     if (!id) return {};
-    const data = await this.query<{ manga?: MangaDetails | null }>(UPDATE_QUERY, {
+    const data = await this.query<UpdateResponse>(UPDATE_QUERY, {
       id,
+      showId: `manga@${id}`,
       search: { fromSearch: true, allowAdult: true },
     });
     const manga = data.manga;
@@ -120,23 +139,33 @@ export class AllAnimeScraper extends BaseScraper {
   async getChapterList(mangaUrl: string): Promise<Chapter[]> {
     const id = this.mangaId(mangaUrl);
     if (!id) return [];
-    const data = await this.query<{ manga?: MangaDetails | null }>(UPDATE_QUERY, {
+    const data = await this.query<UpdateResponse>(UPDATE_QUERY, {
       id,
+      showId: `manga@${id}`,
       search: { fromSearch: true, allowAdult: true },
     });
     const numbers = data.manga?.availableChaptersDetail?.sub ?? [];
+    const details = new Map((data.episodeInfos ?? []).map(info => [info.episodeIdNum, info]));
     return numbers.map(value => {
       const number = Number(value);
+      const info = details.get(number);
+      let name = `Chapter ${value}`;
+      if (info?.notes) {
+        const trailing = info.notes.match(/\d+(?:\.\d+)?$/)?.[0];
+        if (trailing === undefined || Number(trailing) !== number) name += `: ${info.notes}`;
+      }
+      const uploaded = info?.uploadDates?.sub ? Date.parse(info.uploadDates.sub) : NaN;
       return {
-        name: `Chapter ${value}`,
+        name,
         url: `${this.baseUrl}/manga/${id}/chapter-${value}-sub`,
         chapterNumber: Number.isFinite(number) ? number : undefined,
+        dateUpload: Number.isFinite(uploaded) ? uploaded : undefined,
       };
     });
   }
 
   async getPageList(_chapterUrl: string): Promise<Page[]> {
-    throw new Error('AllManga: getPageList() not implemented (page images require a WebView)');
+    throw new Error('AllManga: getPageList() not implemented (encrypted page API not ported)');
   }
 
   private async query<T>(query: string, variables: Record<string, unknown>): Promise<T> {
@@ -148,6 +177,7 @@ export class AllAnimeScraper extends BaseScraper {
           'Content-Type': 'application/json',
           Accept: 'application/json',
           Referer: `${this.baseUrl}/`,
+          'x-build-id': this.buildId,
         },
       },
     );

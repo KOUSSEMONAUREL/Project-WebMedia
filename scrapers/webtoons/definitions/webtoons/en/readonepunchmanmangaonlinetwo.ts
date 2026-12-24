@@ -1,26 +1,25 @@
 import { MangaCatalogScraper } from '../../../engine/mangacatalog';
 import type { Chapter, Manga } from '../../../engine/types';
 
-// Transcompilation of keiyoushi src/en/readonepunchmanmangaonlinetwo (MangaCatalog
-// theme with per-site details/chapters overrides).
 export class ReadonepunchmanmangaonlinetwoScraper extends MangaCatalogScraper {
   constructor() {
     super('Read One-Punch Man Manga Online', 'https://ww7.readopm.com', 'en');
     this.sourceList = [
-      { name: 'One Punch Man', url: `${this.baseUrl}/manga/one-punch-man/` },
-      { name: 'Official', url: `${this.baseUrl}/manga/one-punch-man-official/` },
-      { name: 'Onepunch-Man (ONE)', url: `${this.baseUrl}/manga/onepunch-man-one/` },
-      { name: 'Colored', url: `${this.baseUrl}/manga/one-punch-man-colored/` },
-      { name: 'Mob Psycho 100', url: `${this.baseUrl}/manga/mob-psycho-100/` },
-      { name: 'Reigen', url: `${this.baseUrl}/manga/reigen/` },
-      { name: 'Versus (ONE)', url: `${this.baseUrl}/manga/versus/` },
-      { name: 'Bug Ego', url: `${this.baseUrl}/manga/bug-ego/` },
-      { name: 'Eyeshield 21', url: `${this.baseUrl}/manga/eyeshield-21/` },
+      { name: 'Bug Ego', slug: 'bug-ego' },
+      { name: 'Colored', slug: 'one-punch-man-colored' },
+      { name: 'Eyeshield 21', slug: 'eyeshield-21' },
+      { name: 'Mob Psycho 100', slug: 'mob-psycho-100' },
+      { name: 'Official', slug: 'one-punch-man-official' },
+      { name: 'One Punch Man', slug: 'one-punch-man' },
+      { name: 'Onepunch-Man (ONE)', slug: 'onepunch-man-one' },
+      { name: 'Reigen', slug: 'reigen' },
+      { name: 'Versus (ONE)', slug: 'versus' },
     ];
   }
 
   override async getMangaDetails(mangaUrl: string): Promise<Partial<Manga>> {
-    const res = await this.get(mangaUrl);
+    const url = this.mangaUrl(mangaUrl);
+    const res = await this.get(url);
     const $ = this.$(res.data);
     const rawTitle = $('h2 > span').first().text().trim();
     const marker = 'Manga: ';
@@ -29,7 +28,7 @@ export class ReadonepunchmanmangaonlinetwoScraper extends MangaCatalogScraper {
       : rawTitle;
     return {
       title,
-      url: mangaUrl,
+      url,
       thumbnailUrl: this.absUrl($('.card-img-right').first().attr('src') || ''),
       description: $('div.card-body > p').first().text().trim() || undefined,
       lang: this.lang,
@@ -37,7 +36,7 @@ export class ReadonepunchmanmangaonlinetwoScraper extends MangaCatalogScraper {
   }
 
   override async getChapterList(mangaUrl: string): Promise<Chapter[]> {
-    const res = await this.get(mangaUrl);
+    const res = await this.get(this.mangaUrl(mangaUrl));
     const $ = this.$(res.data);
     return $('tbody > tr').toArray().map(el => {
       const $el = $(el);

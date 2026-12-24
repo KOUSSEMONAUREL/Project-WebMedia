@@ -7,22 +7,18 @@ import type { Manga, Chapter, Page, SearchResult } from '../../../engine/types';
  * mirrors, of which only `en` is ported here).
  *
  * WordPress site read through the public REST API, exactly like the Kt:
- * - Popular: `wp-json/wordpress-popular-posts/v1/popular-posts`
- *   (`range=last30days`, `order_by=views`), mirroring the site's
- *   "Trending Comics This Month" section.
- * - Latest / search: `wp-json/wp/v2/posts` (`search=` for queries).
+ * - Popular / latest / search: `wp-json/wp/v2/posts` (`search=` for queries).
+ *   The old `wordpress-popular-posts` route was removed upstream on 2026-12-23;
+ *   `getPopular()` now mirrors `getLatest()` as the upstream extension does.
  * - Details: the post page (`h1.s-title`, synopsis paragraphs in
- *   `div.entry-content > p.wp-block-paragraph`, `a[rel=tag]`, `time.published`);
- *   status is COMPLETED with a single `Chapter`, as the Kt sets
- *   `UpdateStrategy.ONLY_FETCH_ONCE`. The publisher paragraph and everything
- *   after it is dropped from the synopsis (upstream 2026-10 change).
- * - Pages: `.entry-content .wp-block-gallery img`, with the Kt's `-scaled`
- *   suffix stripped back to the full-size file.
+ *   `div.fsi-cc-summary`, `a[rel=tag]`, `time.published`); status is COMPLETED
+ *   with a single `Chapter`, as the Kt sets `UpdateStrategy.ONLY_FETCH_ONCE`.
+ * - Pages: `.entry-content .wp-block-gallery img` (`data-src` fallback to
+ *   `src`), with the Kt's `-scaled` suffix stripped back to the full-size file.
  *
- * Verified live 2026-10-11 (`curl -4`): popular-posts 200 (3 requested, full
- * payloads with `link`/`title.rendered`/`_embedded`), `wp/v2/posts` 200 with
- * posts dated 2026-10-11, series page 200 with `h1.s-title`, 7 `rel=tag`
- * links and 45 entry-content images.
+ * Verified live 2026-12-23 (`curl -4`): popular-posts 404, `wp/v2/posts` 200,
+ * series page 200 with `h1.s-title`, `div.fsi-cc-summary` and 140 gallery
+ * images.
  *
  * Deliberate divergences from the Kt: the genre/tag/sort `FilterList`
  * (WordPress category tree + tag-id resolution) is not ported — a search with
@@ -53,12 +49,6 @@ const API_LIMIT = 20;
 /** Only the EN site has a video category; other locales return none (Kt). */
 const EXCLUDED_CATEGORIES = new Set([320]);
 const SCALED_SUFFIX_REGEX = /-scaled(\.\w+)$/;
-/** Upstream `descriptionEndMarkers` for the EN site. */
-const DESCRIPTION_END_MARKERS = [
-  'Publisher of This Comic Book Episode',
-  'Watch comics feature genres',
-];
-
 function decodeEntities(value: string): string {
   return value
     .replace(/&#(\d+);/g, (_m, digits: string) => String.fromCharCode(Number.parseInt(digits, 10)))
@@ -106,20 +96,7 @@ export class FsiComicsScraper extends BaseScraper {
   }
 
   async getPopular(page = 1): Promise<SearchResult> {
-    const params = new URLSearchParams({
-      limit: String(API_LIMIT),
-      offset: String((page - 1) * API_LIMIT),
-      range: 'last30days',
-      order_by: 'views',
-      embed: 'true',
-      _embed: 'wp:featuredmedia',
-      _fields: 'title,link,categories,_embedded,_links.wp:featuredmedia',
-    });
-    const res = await this.get(`/wp-json/wordpress-popular-posts/v1/popular-posts?${params.toString()}`);
-    const posts = parseJson<WpPost[]>(res.data).filter(
-      (post) => post.categories.every((id) => !EXCLUDED_CATEGORIES.has(id)),
-    );
-    return { mangas: posts.map((post) => this.toManga(post)), hasNextPage: posts.length >= API_LIMIT };
+    return this.getLatest(page);
   }
 
   async getLatest(page = 1): Promise<SearchResult> {
@@ -148,13 +125,9 @@ export class FsiComicsScraper extends BaseScraper {
     const $ = this.$(res.data as string);
     const title = ($('h1.s-title').first().text() || '').trim();
     if (!title) throw new Error('Title is mandatory');
-    const paragraphs: string[] = [];
-    for (const el of $('div.entry-content > p.wp-block-paragraph').toArray()) {
-      const paragraph = $(el).text().trim();
-      if (!paragraph) continue;
-      if (DESCRIPTION_END_MARKERS.some((marker) => paragraph.toLowerCase().includes(marker.toLowerCase()))) break;
-      paragraphs.push(paragraph);
-    }
+    const paragraphs = $('div.fsi-cc-summary p').toArray()
+      .map((el) => $(el).text().trim())
+      .filter(Boolean);
     const description = paragraphs.join('\n\n').trim() || undefined;
     const genre = $('a[rel=tag]').toArray().map((el) => $(el).text().trim()).filter(Boolean).join(', ') || undefined;
     const thumbnailUrl = this.absUrl($('meta[property="og:image"]').attr('content') || '');
@@ -177,7 +150,7 @@ export class FsiComicsScraper extends BaseScraper {
     const res = await this.get(chapterUrl);
     const $ = this.$(res.data as string);
     const urls = $('.entry-content .wp-block-gallery img').toArray()
-      .map((el) => $(el).attr('src') || '')
+      .map((el) => $(el).attr('data-src') || $(el).attr('src') || '')
       .filter((src) => src && !src.startsWith('data:image'))
       .map((src) => SCALED_SUFFIX_REGEX.exec(src)?.[1] !== undefined
         ? src.replace(SCALED_SUFFIX_REGEX, '$1')

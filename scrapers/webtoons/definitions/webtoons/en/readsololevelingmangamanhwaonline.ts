@@ -6,9 +6,9 @@ export class ReadsololevelingmangamanhwaonlineScraper extends MangaCatalogScrape
   }
 
   protected override readonly sourceList = [
-    { name: 'Solo Leveling Manhwa', url: `${this.baseUrl}/manga/solo-leveling/` },
-    { name: 'Solo Leveling Light Novel', url: `${this.baseUrl}/manga/solo-leveling-light-novel/` },
-    { name: 'Solo Leveling : Ragnarok', url: `${this.baseUrl}/manga/solo-leveling-ragnarok/` },
-    { name: 'SL: Ragnarok Novel', url: `${this.baseUrl}/manga/solo-leveling-ragnarok-novel/` },
+    { name: 'Solo Leveling Manhwa', slug: 'solo-leveling' },
+    { name: 'Solo Leveling Light Novel', slug: 'solo-leveling-light-novel' },
+    { name: 'Solo Leveling : Ragnarok', slug: 'solo-leveling-ragnarok' },
+    { name: 'SL: Ragnarok Novel', slug: 'solo-leveling-ragnarok-novel' },
   ];
 }

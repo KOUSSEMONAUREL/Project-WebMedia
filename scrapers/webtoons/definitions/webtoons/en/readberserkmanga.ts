@@ -1,28 +1,27 @@
 import { MangaCatalogScraper } from '../../../engine/mangacatalog';
 import type { Chapter, Manga, Page } from '../../../engine/types';
 
-// Transcompilation of keiyoushi src/en/readberserkmanga (MangaCatalog theme
-// with per-site details/chapters/pages overrides).
 export class ReadberserkmangaScraper extends MangaCatalogScraper {
   constructor() {
     super('Read Berserk Manga', 'https://readberserk.com', 'en');
     this.sourceList = [
-      { name: 'Berserk', url: `${this.baseUrl}/manga/berserk/` },
-      { name: 'Guidebook', url: `${this.baseUrl}/manga/berserk-official-guidebook/` },
-      { name: 'Colored', url: `${this.baseUrl}/manga/berserk-colored/` },
-      { name: 'Duranki', url: `${this.baseUrl}/manga/duranki/` },
-      { name: 'Gigantomakhia', url: `${this.baseUrl}/manga/gigantomakhia/` },
-      { name: 'Futatabi', url: `${this.baseUrl}/manga/futatabi/` },
-      { name: 'Berserk Spoilers & RAW', url: `${this.baseUrl}/manga/berserk-spoilers-raw/` },
+      { name: 'Berserk', slug: 'berserk' },
+      { name: 'Guidebook', slug: 'berserk-official-guidebook' },
+      { name: 'Colored', slug: 'berserk-colored' },
+      { name: 'Duranki', slug: 'duranki' },
+      { name: 'Gigantomakhia', slug: 'gigantomakhia' },
+      { name: 'Futatabi', slug: 'futatabi' },
+      { name: 'Berserk Spoilers & RAW', slug: 'berserk-spoilers-raw' },
     ];
   }
 
   override async getMangaDetails(mangaUrl: string): Promise<Partial<Manga>> {
-    const res = await this.get(mangaUrl);
+    const url = this.mangaUrl(mangaUrl);
+    const res = await this.get(url);
     const $ = this.$(res.data);
     return {
       title: $('h2 > span').first().text().trim(),
-      url: mangaUrl,
+      url,
       thumbnailUrl: this.absUrl($('.card-img-right').first().attr('src') || ''),
       description: $('div.card-body > p').first().text().trim() || undefined,
       lang: this.lang,
@@ -30,7 +29,7 @@ export class ReadberserkmangaScraper extends MangaCatalogScraper {
   }
 
   override async getChapterList(mangaUrl: string): Promise<Chapter[]> {
-    const res = await this.get(mangaUrl);
+    const res = await this.get(this.mangaUrl(mangaUrl));
     const $ = this.$(res.data);
     return $('tbody > tr').toArray().map(el => {
       const $el = $(el);
@@ -47,7 +46,7 @@ export class ReadberserkmangaScraper extends MangaCatalogScraper {
   }
 
   override async getPageList(chapterUrl: string): Promise<Page[]> {
-    const res = await this.get(chapterUrl);
+    const res = await this.get(this.chapterUrl(chapterUrl));
     const $ = this.$(res.data);
     return $('div.pages img.pages__img').toArray().map((el, index) => ({
       index,
