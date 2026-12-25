@@ -41,12 +41,12 @@ interface MangaDto {
   cover_image?: string | null;
   genres?: GenreDto[] | null;
   alternative_titles?: string[] | null;
+  description?: string | null;
 }
 
 interface MangaPageDto {
   manga: MangaDto;
   chapters: ChapterDto[];
-  jsonLd?: string | null;
 }
 
 interface ReaderPropsDto {
@@ -161,15 +161,7 @@ export class KomixScraper extends BaseScraper {
     const slug = this.slugFrom(mangaUrl);
     const res = await this.get(`${this.baseUrl}/api/page-data/title/${encodeURIComponent(slug)}`);
     const data = (typeof res.data === 'string' ? JSON.parse(res.data) : res.data) as MangaPageDto;
-    let synopsis: string | undefined;
-    try {
-      if (data.jsonLd) {
-        const parsed = JSON.parse(data.jsonLd) as { '@graph'?: { '@type'?: string; description?: string }[] };
-        synopsis = parsed['@graph']?.find((n) => n['@type'] === 'Book')?.description ?? undefined;
-      }
-    } catch {
-      synopsis = undefined;
-    }
+    const synopsis = data.manga.description ?? undefined;
     const m = this.mangaPageToManga(data.manga, synopsis);
     return { ...m, url: mangaUrl };
   }
