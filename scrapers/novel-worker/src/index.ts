@@ -23,7 +23,7 @@ function positiveIntEnv(name: string, fallback: number): number {
 }
 
 const CONCURRENCY = positiveIntEnv('NOVEL_CONCURRENCY', 6);
-const MAX_JOBS = positiveIntEnv('NOVEL_MAX_JOBS', 120);
+const MAX_JOBS = positiveIntEnv('NOVEL_MAX_JOBS', 90);
 
 /**
  * Nombre d'essais avant de classer un media non scrappable. Aligne sur

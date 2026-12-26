@@ -38,7 +38,7 @@ jobs:
           INTERNAL_API_KEY: ${{ secrets.INTERNAL_API_KEY }}
           LNCRAWL_PATH: lncrawl
           NOVEL_CONCURRENCY: 6
-          NOVEL_MAX_JOBS: 120
+          NOVEL_MAX_JOBS: 90
           SCRAPER_TITLE: ${{ inputs.title || '' }}
         run: |
           if [ -n "$SCRAPER_TITLE" ]; then

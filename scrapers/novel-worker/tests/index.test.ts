@@ -42,5 +42,5 @@ test('novel worker defaults to a larger per-run capacity and honours env overrid
     'utf-8'
   );
   assert.ok(source.includes("positiveIntEnv('NOVEL_CONCURRENCY', 6)"));
-  assert.ok(source.includes("positiveIntEnv('NOVEL_MAX_JOBS', 120)"));
+  assert.ok(source.includes("positiveIntEnv('NOVEL_MAX_JOBS', 90)"));
 });
