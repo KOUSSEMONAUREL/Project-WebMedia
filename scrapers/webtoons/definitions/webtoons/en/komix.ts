@@ -1,12 +1,9 @@
 import { BaseScraper } from '../../../engine/base';
-import { extractNextJsHtml, isJsonObject } from '../../../engine/nextjs';
-import type { Json, JsonObject } from '../../../engine/nextjs';
 import type { Manga, Chapter, Page, SearchResult } from '../../../engine/types';
 
-// Transcompilation of keiyoushi `en/komix` (Komix.kt + Dto.kt): the site
-// now exposes its catalogue and series pages through JSON endpoints
-// (`/api/page-data/browse`, `/api/page-data/title/<slug>`); the reader still
-// hydrates from the RSC flight payload on the chapter page.
+// Transcompilation of keiyoushi `en/komix` (Komix.kt + Dto.kt): the catalogue,
+// series data and reader pages are served through JSON endpoints under
+// `/api/page-data/...`; page images are proxied through `/api/images?t=<enc>`.
 
 interface BrowseMangaDto {
   title: string;
@@ -38,33 +35,22 @@ interface MangaDto {
   author?: string | null;
   artist?: string | null;
   status?: string | null;
+  type?: string | null;
   cover_image?: string | null;
   genres?: GenreDto[] | null;
   alternative_titles?: string[] | null;
+  description?: string | null;
 }
 
 interface MangaPageDto {
   manga: MangaDto;
   chapters: ChapterDto[];
-  jsonLd?: string | null;
 }
 
 interface ReaderPropsDto {
   chapter: {
     pages: { enc: string }[];
   };
-}
-
-function isBrowseDto(value: Json): boolean {
-  return isJsonObject(value) && Array.isArray(value.results) && typeof value.totalCount === 'number';
-}
-
-function isMangaPageDto(value: Json): boolean {
-  return isJsonObject(value) && isJsonObject(value.manga) && Array.isArray(value.chapters);
-}
-
-function isReaderPropsDto(value: Json): boolean {
-  return isJsonObject(value) && isJsonObject(value.chapter) && Array.isArray((value.chapter as JsonObject).pages);
 }
 
 function resolveUrl(base: string, ref: string | null | undefined): string {
@@ -80,7 +66,7 @@ function parseStatus(status: string | null | undefined): 0 | 1 | 2 | 3 | undefin
   switch (status) {
     case 'ongoing': return 1;
     case 'completed': return 0;
-    case 'hiatus': return 0;
+    case 'hiatus': return 3;
     case 'cancelled':
     case 'dropped': return 2;
     default: return undefined;
@@ -136,12 +122,13 @@ export class KomixScraper extends BaseScraper {
     return this.browse(page, query, 'relevance');
   }
 
-  private mangaPageToManga(dto: MangaDto, synopsis: string | undefined): Manga {
+  private mangaPageToManga(dto: MangaDto): Manga {
     const parts: string[] = [];
-    if (synopsis?.trim()) parts.push(synopsis.trim());
+    if (dto.description?.trim()) parts.push(dto.description.trim());
     const altTitles = (dto.alternative_titles ?? []).map((t) => t.trim()).filter(Boolean);
     if (altTitles.length > 0) parts.push(`Alternative titles:\n${altTitles.map((t) => `- ${t}`).join('\n')}`);
     const genre = [
+      ...(dto.type ? [capitalize(dto.type)] : []),
       ...((dto.genres ?? []).map((g) => g.name)),
     ].filter((g, i, arr) => g && arr.indexOf(g) === i);
     return {
@@ -161,16 +148,7 @@ export class KomixScraper extends BaseScraper {
     const slug = this.slugFrom(mangaUrl);
     const res = await this.get(`${this.baseUrl}/api/page-data/title/${encodeURIComponent(slug)}`);
     const data = (typeof res.data === 'string' ? JSON.parse(res.data) : res.data) as MangaPageDto;
-    let synopsis: string | undefined;
-    try {
-      if (data.jsonLd) {
-        const parsed = JSON.parse(data.jsonLd) as { '@graph'?: { '@type'?: string; description?: string }[] };
-        synopsis = parsed['@graph']?.find((n) => n['@type'] === 'Book')?.description ?? undefined;
-      }
-    } catch {
-      synopsis = undefined;
-    }
-    const m = this.mangaPageToManga(data.manga, synopsis);
+    const m = this.mangaPageToManga(data.manga);
     return { ...m, url: mangaUrl };
   }
 
@@ -191,18 +169,33 @@ export class KomixScraper extends BaseScraper {
         scanlator: c.group && c.group !== '(none)' ? c.group : undefined,
         dateUpload: Number.isNaN(stamp) ? undefined : stamp,
       } as Chapter;
-    });
+    }).reverse();
   }
 
   async getPageList(chapterUrl: string): Promise<Page[]> {
-    const res = await this.get(chapterUrl);
-    const html = res.data as string;
-    const dto = extractNextJsHtml(html, isReaderPropsDto) as unknown as ReaderPropsDto | null;
-    if (!dto) return [];
-    return (dto.chapter.pages ?? []).map((page, index) => {
-      const url = new URL(`${this.baseUrl}/api/images`);
-      url.searchParams.set('t', page.enc);
-      return { index, imageUrl: url.toString() };
+    const parsed = new URL(chapterUrl, this.baseUrl);
+    const segments = parsed.pathname
+      .split('/')
+      .filter(Boolean)
+      .map((segment) => {
+        try {
+          return decodeURIComponent(segment);
+        } catch {
+          return segment;
+        }
+      });
+    if (segments.length < 4 || segments[0] !== 'title' || segments[2] !== 'chapter') return [];
+
+    const url = new URL(
+      `${this.baseUrl}/api/page-data/chapter/${encodeURIComponent(segments[1])}/${encodeURIComponent(segments[3])}`,
+    );
+    url.search = parsed.search;
+    const res = await this.get(url.toString());
+    const dto = (typeof res.data === 'string' ? JSON.parse(res.data) : res.data) as ReaderPropsDto;
+    return (dto.chapter?.pages ?? []).map((page, index) => {
+      const imageUrl = new URL(`${this.baseUrl}/api/images`);
+      imageUrl.searchParams.set('t', page.enc);
+      return { index, imageUrl: imageUrl.toString() };
     });
   }
 }
