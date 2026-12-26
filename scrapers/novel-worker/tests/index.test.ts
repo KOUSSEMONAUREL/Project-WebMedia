@@ -33,3 +33,14 @@ test('novel worker CI has python + pip install lncrawl', async () => {
   assert.ok(ci.includes('pip install lightnovel-crawler'), 'pip install lightnovel-crawler step exists');
   assert.ok(ci.includes('LNCRAWL_PATH'), 'LNCRAWL_PATH env var set in CI');
 });
+
+
+test('novel worker defaults to a larger per-run capacity and honours env overrides', async () => {
+  const fs = await import('fs');
+  const source = fs.readFileSync(
+    new URL('../src/index.ts', import.meta.url),
+    'utf-8'
+  );
+  assert.ok(source.includes("positiveIntEnv('NOVEL_CONCURRENCY', 6)"));
+  assert.ok(source.includes("positiveIntEnv('NOVEL_MAX_JOBS', 120)"));
+});

@@ -17,8 +17,13 @@ dotenv.config();
 const lncrawlBin = process.env.LNCRAWL_PATH || 'lncrawl';
 const INTERNAL_API_URL = process.env.INTERNAL_API_URL || 'http://localhost:8787/api/internal';
 const INTERNAL_API_KEY = process.env.INTERNAL_API_KEY || '';
-const CONCURRENCY = 3;
-const MAX_JOBS = 30;
+function positiveIntEnv(name: string, fallback: number): number {
+  const value = Number.parseInt(process.env[name] ?? '', 10);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+const CONCURRENCY = positiveIntEnv('NOVEL_CONCURRENCY', 6);
+const MAX_JOBS = positiveIntEnv('NOVEL_MAX_JOBS', 120);
 
 /**
  * Nombre d'essais avant de classer un media non scrappable. Aligne sur
