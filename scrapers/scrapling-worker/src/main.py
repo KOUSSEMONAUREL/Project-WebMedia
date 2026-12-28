@@ -237,15 +237,15 @@ def extract_game_links(page, url, game_name=None):
         return found
 
     if "games4u.org" in url:
+        # Le site est passe sur Next.js : recherche a /search?q= et fiches a
+        # /game/<id>-<slug> (ancres .poster avec le titre en attribut title).
         seen = set()
-        for href, title in collect_nodes(['div.blog-content a']):
-            low = (href or '').lower()
-            if "?" in href or "#" in href or href.count('/') < 3:
-                continue
-            if any(b in low for b in ("/category/", "/author/", "/tag/", "/wp-")) or href in seen:
+        for href, title in collect_nodes(['a.poster[href^="/game/"]']):
+            if not href or href in seen:
                 continue
             seen.add(href)
-            add_link(href, "games4u.org", "page_selection", True, title)
+            full_url = href if href.startswith('http') else f"https://games4u.org{href}"
+            add_link(full_url, "games4u.org", "page_selection", True, title)
         return found
 
     if "steamrip.com" in url:
@@ -289,7 +289,7 @@ def process_jobs():
         ("cfinder.xyz", "https://cfinder.xyz/api/cracks/search/"),
         ("emulatorgamesx.net", "https://www.emulatorgamesx.net/?s="),
         ("romsfun.com", "https://romsfun.com/?s="),
-        ("games4u.org", "https://games4u.org/?s="),
+        ("games4u.org", "https://games4u.org/search?q="),
         ("steamrip.com", "https://steamrip.com/?s="),
     ]
 
@@ -442,7 +442,7 @@ def search_title_direct(game_name):
         ("cfinder.xyz", "https://cfinder.xyz/api/cracks/search/"),
         ("emulatorgamesx.net", "https://www.emulatorgamesx.net/?s="),
         ("romsfun.com", "https://romsfun.com/?s="),
-        ("games4u.org", "https://games4u.org/?s="),
+        ("games4u.org", "https://games4u.org/search?q="),
         ("steamrip.com", "https://steamrip.com/?s="),
     ]
     all_links = []

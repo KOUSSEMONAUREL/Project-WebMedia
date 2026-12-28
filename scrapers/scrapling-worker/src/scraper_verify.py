@@ -43,7 +43,7 @@ GAME_SOURCES = [
     ("cfinder.xyz", "https://cfinder.xyz/api/cracks/search/"),
     ("emulatorgamesx.net", "https://www.emulatorgamesx.net/?s="),
     ("romsfun.com", "https://romsfun.com/?s="),
-    ("games4u.org", "https://games4u.org/?s="),
+    ("games4u.org", "https://games4u.org/search?q="),
     ("steamrip.com", "https://steamrip.com/?s="),
 ]
 
@@ -56,7 +56,7 @@ CANARIES = {
     "cfinder.xyz": ["Mario", "Elden Ring"],
     "emulatorgamesx.net": ["Mario", "Zelda", "Pokemon"],
     "romsfun.com": ["Mario", "Zelda", "Pokemon"],
-    "games4u.org": ["Mario", "Elden Ring"],
+    "games4u.org": ["GTA", "Grand Theft Auto VI"],
     "steamrip.com": ["Mario", "Elden Ring", "Cyberpunk 2077"],
 }
 
