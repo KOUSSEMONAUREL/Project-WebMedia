@@ -19,12 +19,15 @@ const SERIES_QUERY = `query FetchHomeSection($slug: String!, $mangaAfter: String
   }
 }`;
 
-const SEARCH_QUERY = `query Search($input: SearchInput!) {
-  search(input: $input) {
-    comicId
-    slug
-    title
-    cover { url }
+const SEARCH_QUERY = `query SearchResultComics($input: SearchInput!) {
+  searchComics(input: $input) {
+    comics {
+      comicId
+      slug
+      title
+      cover { url }
+    }
+    hasNextPage
   }
 }`;
 
@@ -33,47 +36,52 @@ export class EmaqiScraper extends BaseScraper {
   readonly baseUrl = 'https://emaqi.com';
   readonly lang = 'en';
 
-  private async fetchSection(slug: string): Promise<SearchResult> {
+  private cursor: string | null = null;
+
+  private async fetchSection(slug: string, page: number): Promise<SearchResult> {
+    if (page === 1) this.cursor = null;
     const res = await this.post('https://api.emaqi.com/graphql', {
       query: SERIES_QUERY,
       operationName: 'FetchHomeSection',
-      variables: { slug, mangaAfter: null },
+      variables: { slug, mangaAfter: this.cursor },
     });
     const data: any = res.data;
-    const edges: any[] = data?.data?.homeSection?.mangaConn?.edges ?? [];
+    const conn = data?.data?.homeSection?.mangaConn;
+    const edges: any[] = conn?.edges ?? [];
     const mangas: Manga[] = edges.map((e: any) => ({
       title: e?.node?.comic?.title ?? '',
       url: this.absUrl(`/manga/${e?.node?.comic?.slug ?? ''}`),
       thumbnailUrl: e?.node?.comic?.cover?.url ?? '',
       lang: this.lang,
     })).filter(m => m.title);
-    const hasNextPage = data?.data?.homeSection?.mangaConn?.pageInfo?.hasNextPage === true;
-    return { mangas, hasNextPage };
+    this.cursor = conn?.pageInfo?.endCursor ?? null;
+    return { mangas, hasNextPage: conn?.pageInfo?.hasNextPage === true };
   }
 
-  async getPopular(_page = 1): Promise<SearchResult> {
-    return this.fetchSection('this-week-s-bestsellers');
+  async getPopular(page = 1): Promise<SearchResult> {
+    return this.fetchSection('this-week-s-bestsellers', page);
   }
 
-  async getLatest(_page = 1): Promise<SearchResult> {
-    return this.fetchSection('hot-release');
+  async getLatest(page = 1): Promise<SearchResult> {
+    return this.fetchSection('hot-release', page);
   }
 
-  async getSearch(query: string, _page = 1): Promise<SearchResult> {
+  async getSearch(query: string, page = 1): Promise<SearchResult> {
     const res = await this.post('https://api.emaqi.com/graphql', {
       query: SEARCH_QUERY,
-      operationName: 'Search',
-      variables: { input: { keyword: query, tagSlugGroups: [], page: _page, limit: 20 } },
+      operationName: 'SearchResultComics',
+      variables: { input: { keyword: query, tagSlugGroups: [], page, limit: 40 } },
     });
     const data: any = res.data;
-    const items: any[] = data?.data?.search ?? [];
+    const result = data?.data?.searchComics;
+    const items: any[] = result?.comics ?? [];
     const mangas: Manga[] = items.map((it: any) => ({
       title: it?.title ?? '',
       url: this.absUrl(`/manga/${it?.slug ?? ''}`),
       thumbnailUrl: it?.cover?.url ?? '',
       lang: this.lang,
     })).filter(m => m.title);
-    return { mangas, hasNextPage: mangas.length === 20 };
+    return { mangas, hasNextPage: result?.hasNextPage === true };
   }
 
   async getMangaDetails(mangaUrl: string): Promise<Partial<Manga>> {

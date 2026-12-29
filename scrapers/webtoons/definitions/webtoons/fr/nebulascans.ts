@@ -65,7 +65,7 @@ interface ListSeriesBody {
 
 export class NebulaScansScraper extends BaseScraper {
   readonly name = 'Nebula Scans';
-  readonly baseUrl = 'https://www.nebula-scans.kdns.fr';
+  readonly baseUrl = 'https://nebula-scans.com';
   readonly lang = 'fr';
 
   private get apiUrl(): string {

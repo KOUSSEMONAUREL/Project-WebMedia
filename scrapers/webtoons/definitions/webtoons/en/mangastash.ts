@@ -102,6 +102,7 @@ export class MangastashScraper extends BaseScraper {
       .filter(Boolean);
     const altTitle = page.find('.series-title-romaji').first().text().trim();
     const description = page.find('.series-description').first().text().trim();
+    const published = page.find('.series-published').first().text().trim().replace(/^Published\s+/i, '');
 
     return {
       title: page.find('.series-meta h1').first().text().trim(),
@@ -115,6 +116,7 @@ export class MangastashScraper extends BaseScraper {
       description: [
         description,
         altTitle ? `Alternative title: ${altTitle}` : '',
+        published ? `Published: ${published}` : '',
       ].filter(Boolean).join('\n\n') || undefined,
     };
   }

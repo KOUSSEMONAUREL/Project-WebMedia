@@ -12,6 +12,10 @@ export class AllPornComicsCoScraper extends MadaraScraper {
   protected override readonly searchMangaSelectorStr = 'div.page-item-detail, div.c-tabs-item__content';
   protected override readonly searchMangaUrlSelector = '.post-title a[href*="/manga/"]';
 
+  protected override processThumbnail(url: string | null, _fromSearch = false): string | null {
+    return url?.replace(/-\d+x\d+(?=\.[a-zA-Z0-9]+(?:\?|$))/, '') ?? null;
+  }
+
   protected override async get(pathOrUrl: string, config?: AxiosRequestConfig): Promise<any> {
     return this.fetchRequest(pathOrUrl, config);
   }

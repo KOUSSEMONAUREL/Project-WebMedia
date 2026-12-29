@@ -122,11 +122,8 @@ export class VizShonenJumpScraper extends BaseScraper {
       if (!target) return;
 
       const locked = target.startsWith('javascript');
-      let path = target;
-      if (locked) {
-        const match = /tryReadChapter\(\d+,\s*'([^']+)'/.exec(target);
-        path = match?.[1] ?? '';
-      }
+      const lockMatch = /,\s*'([^']+)'\s*\)?/.exec(target);
+      const path = locked ? lockMatch?.[1] ?? '' : target;
       if (!path) return;
 
       const dateTable = $element.children('div').first().find('table');
@@ -138,10 +135,18 @@ export class VizShonenJumpScraper extends BaseScraper {
       const numberMatch = /(?:Ch\.|Chapter)\s*([0-9]+(?:\.[0-9]+)?)/i.exec(baseName);
       const chapterNumber = numberMatch ? Number.parseFloat(numberMatch[1]) : -1;
       const dateText = dateTable.find('td[align="right"], td > span').first().text().trim();
+      let chapterUrl = this.absUrl(path);
+      try {
+        const absolute = path.startsWith('http') ? path : this.absUrl(path);
+        const segments = new URL(absolute).pathname.split('/').filter(Boolean);
+        if (segments[3] && segments[1]) chapterUrl = `${segments[3]}#${segments[1]}`;
+      } catch {
+        // Keep the direct chapter URL when the site markup changes.
+      }
 
       chapters.push({
         name: locked ? `[Locked] ${baseName}` : baseName,
-        url: this.absUrl(path),
+        url: chapterUrl,
         chapterNumber: Number.isNaN(chapterNumber) ? -1 : chapterNumber,
         dateUpload: dateText ? parseVizDate(dateText) : undefined,
       });

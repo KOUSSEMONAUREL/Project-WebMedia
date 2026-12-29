@@ -33,12 +33,25 @@ export class YaoihubScraper extends BaseScraper {
     const json = this.ldJson($);
     const title = this.firstString(json, 'name') ?? $('h1').first().text().trim();
     const description = this.firstString(json, 'description');
+    const badges = $('main h1:not(.sr-only)').first().prev();
+    const labels = badges.find('span').map((_i, el) => $(el).text().trim()).get();
+    const statusText = labels.find(label => ['Ongoing', 'Completed', 'On hiatus', 'Cancelled'].includes(label));
+    const statusMap: Record<string, MangaStatus> = {
+      Ongoing: 1,
+      Completed: 0,
+      'On hiatus': 3,
+      Cancelled: 2,
+    };
+    const badgeGenre = badges.find('a').first().text().trim();
+    const genres = [badgeGenre, ...this.stringArray(json, 'genre')].filter(Boolean);
 
     return {
       title,
       thumbnailUrl: this.firstString(json, 'image'),
-      genre: this.stringArray(json, 'genre').join(', ') || undefined,
-      status: 3 as MangaStatus,
+      author: this.people(json, 'author') || undefined,
+      artist: this.people(json, 'illustrator') || undefined,
+      genre: [...new Set(genres)].join(', ') || undefined,
+      status: statusText ? statusMap[statusText] : 3 as MangaStatus,
       description: description || undefined,
     };
   }
@@ -140,6 +153,20 @@ export class YaoihubScraper extends BaseScraper {
     return value.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()));
   }
 
+  private people(json: JsonObject | null, key: string): string {
+    if (!json) return '';
+    const value = json[key];
+    const list = Array.isArray(value) ? value : value ? [value] : [];
+    return list
+      .map(item => {
+        if (typeof item === 'string') return item.trim();
+        if (isJsonObject(item) && typeof item.name === 'string') return item.name.trim();
+        return '';
+      })
+      .filter(Boolean)
+      .join(', ');
+  }
+
   private nextImage(url: string): string {
     if (!url) return '';
     try {
@@ -149,7 +176,7 @@ export class YaoihubScraper extends BaseScraper {
     } catch {
       return this.absUrl(url);
     }
-    return this.absUrl(url);
+    return this.absUrl(url.replace(/\/img\/\d+\//, '/uploads/'));
   }
 }
 

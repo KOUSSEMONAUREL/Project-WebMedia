@@ -1,5 +1,5 @@
 import { BaseScraper } from '../../../engine/base';
-import type { Manga, Chapter, Page, SearchResult } from '../../../engine/types';
+import type { Manga, Chapter, Page, SearchResult, MangaStatus } from '../../../engine/types';
 
 const API_URL = 'https://api.mangadex.org';
 const CDN_URL = 'https://uploads.mangadex.org';
@@ -57,6 +57,7 @@ interface MangaAttributesDto {
   altTitles: Record<string, string>[];
   description: Record<string, string>;
   originalLanguage?: string;
+  year?: number;
   lastVolume?: string;
   lastChapter?: string;
   contentRating?: string;
@@ -338,6 +339,62 @@ export class MangadexScraper extends BaseScraper {
     };
 
     return manga;
+  }
+
+  async getMangaDetails(mangaUrl: string): Promise<Partial<Manga>> {
+    const mangaId = mangaUrl.split('/').filter(Boolean).pop();
+    if (!mangaId || !isUuid(mangaId)) return {};
+    const url = new URL(`${API_URL}/manga/${mangaId}`);
+    for (const include of ['cover_art', 'author', 'artist']) {
+      url.searchParams.append('includes[]', include);
+    }
+    const response = await this.apiGet(url.toString());
+    const dto = (response.data as ResponseDto<MangaDataDto>).data;
+    const attr = dto?.attributes;
+    if (!dto || !attr) return {};
+
+    const titleMap = attr.title || {};
+    const title = titleMap[this.dexLang] || Object.values(titleMap)[0] || '';
+    const coverRel = dto.relationships.find(r => r.type === 'cover_art') as CoverArtDto | undefined;
+    const fileName = coverRel?.attributes?.fileName;
+    const relationshipNames = (type: string): string => dto.relationships
+      .filter(r => r.type === type)
+      .map(r => r.attributes?.name)
+      .filter((name): name is string => typeof name === 'string' && name.trim().length > 0)
+      .join(', ');
+    const tags = (attr.tags ?? []).map((tag) => {
+      const names = tag.attributes?.name ?? {};
+      return names[this.dexLang] || Object.values(names)[0] || '';
+    }).filter(Boolean);
+    const altTitles = (attr.altTitles ?? []).map((names) => {
+      return names[this.dexLang] || Object.values(names)[0] || '';
+    }).filter(Boolean);
+    const descriptions = attr.description || {};
+    const description = descriptions[this.dexLang] || descriptions.en || Object.values(descriptions)[0] || '';
+    const statuses: Record<string, MangaStatus> = {
+      ongoing: 1,
+      completed: 0,
+      cancelled: 2,
+      canceled: 2,
+      hiatus: 3,
+    };
+    const altBlock = altTitles.length > 0 ? `Alternative titles:\n${altTitles.join('\n')}` : '';
+
+    return {
+      title,
+      url: `/title/${mangaId}`,
+      thumbnailUrl: fileName ? `${CDN_URL}/covers/${mangaId}/${fileName}` : '',
+      lang: this.dexLang,
+      author: relationshipNames('author') || undefined,
+      artist: relationshipNames('artist') || undefined,
+      description: [
+        description,
+        attr.year ? `Year: ${attr.year}` : '',
+        altBlock,
+      ].filter(Boolean).join('\n\n') || undefined,
+      genre: [...new Set(tags)].join(', ') || undefined,
+      status: statuses[(attr.status ?? '').toLowerCase()] ?? 3,
+    };
   }
 
   async getChapterList(mangaUrl: string): Promise<Chapter[]> {

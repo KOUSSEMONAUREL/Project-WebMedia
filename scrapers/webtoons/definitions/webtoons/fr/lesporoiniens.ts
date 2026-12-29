@@ -1,291 +1,188 @@
 import { BaseScraper } from '../../../engine/base';
-import type { Manga, Chapter, Page, SearchResult } from '../../../engine/types';
+import type { Manga, Chapter, Page, SearchResult, MangaStatus } from '../../../engine/types';
 
-const SERIES_DATA_SELECTOR = '#series-data-placeholder';
-const READER_DATA_SELECTOR = '#reader-data-placeholder';
-
-interface ConfigResponse {
-  LOCAL_SERIES_FILES: string[];
-}
-
-interface ChapterData {
-  title?: string | null;
-  volume?: string | null;
-  last_updated: number;
-  licencied?: boolean;
-  groups?: Record<string, string> | null;
-}
-
-interface SeriesData {
+interface WorkDto {
+  id: string;
+  slug: string;
   title: string;
-  description?: string | null;
-  artist?: string | null;
+  coverUrl?: string | null;
+}
+
+interface WorksResponse {
+  items: WorkDto[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
+interface DetailsDto extends WorkDto {
+  altTitles?: string[] | null;
+  category?: string | null;
+  status?: string | null;
+  releaseDate?: string | null;
   author?: string | null;
-  cover?: string | null;
+  artist?: string | null;
+  description?: string | null;
   tags?: string[] | null;
-  release_status?: string | null;
-  alternative_titles?: string[] | null;
-  chapters?: Record<string, ChapterData> | null;
+  defaultReadingMode?: string | null;
 }
 
-interface LocalReaderData {
-  series: {
-    chapters?: Record<string, ChapterData> | null;
-  };
+interface ChapterDto {
+  id: string;
+  number?: string | null;
+  label?: string | null;
+  title?: string | null;
+  publishedAt?: string | null;
+  teams?: Array<{ name: string }> | null;
 }
 
-interface PageData {
-  link: string;
+interface ChaptersResponse {
+  groups: Array<{ volume?: string | null; chapters: ChapterDto[] }>;
 }
 
-const accentsMap: Record<string, string> = {
-  'à': 'a', 'á': 'a', 'â': 'a', 'ä': 'a', 'ã': 'a',
-  'è': 'e', 'é': 'e', 'ê': 'e', 'ë': 'e',
-  'ì': 'i', 'í': 'i', 'î': 'i', 'ï': 'i',
-  'ò': 'o', 'ó': 'o', 'ô': 'o', 'ö': 'o', 'õ': 'o',
-  'ù': 'u', 'ú': 'u', 'û': 'u', 'ü': 'u',
-  'ç': 'c', 'ñ': 'n',
+interface PagesResponse {
+  pages: string[];
+}
+
+const STATUSES: Record<string, MangaStatus> = {
+  en_cours: 1,
+  termine: 0,
+  abandonne: 2,
+  en_pause: 3,
+  a_venir: 3,
 };
-
-const nonSlugChars = /[^a-z0-9\s-]/g;
-const whitespace = /\s/g;
-
-function toSlug(input: string | null | undefined, slugSeparator = '-'): string {
-  if (!input) return '';
-  return input
-    .toLowerCase()
-    .split('')
-    .map((c) => accentsMap[c] ?? c)
-    .join('')
-    .replace(nonSlugChars, '')
-    .replace(whitespace, slugSeparator);
-}
-
-function parseChaptersField(raw: unknown): Record<string, ChapterData> | null {
-  if (!raw) return null;
-  if (Array.isArray(raw)) {
-    const map: Record<string, ChapterData> = {};
-    (raw as ChapterData[]).forEach((item, idx) => {
-      map[String(idx + 1)] = item;
-    });
-    return map;
-  }
-  if (typeof raw === 'object') {
-    return raw as Record<string, ChapterData>;
-  }
-  return null;
-}
 
 export class LesporoiniensScraper extends BaseScraper {
   readonly name = 'Les Poroiniens';
   readonly baseUrl = 'https://lesporoiniens.org';
   readonly lang = 'fr';
 
-  private slugAlphanumeric(slug: string): string {
-    return slug.toLowerCase().replace(/[^a-z0-9]/g, '');
+  private get apiUrl(): string {
+    return `https://api.${new URL(this.baseUrl).host}`;
   }
 
-  private toManga(series: SeriesData): Manga {
+  private toManga(work: WorkDto): Manga {
     return {
-      title: series.title,
-      url: `/${toSlug(series.title)}`,
-      thumbnailUrl: series.cover ? this.absUrl(series.cover) : '',
+      title: work.title,
+      url: `${this.baseUrl}/oeuvres/${work.slug}`,
+      thumbnailUrl: work.coverUrl ?? '',
       lang: this.lang,
     };
   }
 
-  private toDetailedManga(series: SeriesData): Manga {
-    const base = this.toManga(series);
-    const baseDescription = series.description && !series.description.toLowerCase().includes('pas de synopsis')
-      ? series.description
-      : undefined;
-    const altTitles = series.alternative_titles;
-    let description = baseDescription;
-    if (altTitles && altTitles.length > 0) {
-      const altBlock = `Alternative Titles:\n${altTitles.map((t) => `• ${t}`).join('\n')}`;
-      description = baseDescription ? `${baseDescription}\n\n${altBlock}` : altBlock;
-    }
-    const genre = series.tags?.join(', ') ?? '';
-    let status: Manga['status'];
-    if (series.release_status === 'En cours') status = 1;
-    else if (series.release_status === 'Finis' || series.release_status === 'Fini') status = 0;
-    else status = undefined;
-    return {
-      ...base,
-      description,
-      author: series.author ?? undefined,
-      artist: series.artist ?? undefined,
-      genre: genre || undefined,
-      status,
-    };
-  }
-
-  private buildChapterList(series: SeriesData): Chapter[] {
-    const chapters = parseChaptersField(series.chapters);
-    if (!chapters) return [];
-    const mangaUrl = `/${toSlug(series.title)}`;
-    const multiple = Object.keys(chapters).length > 1;
-    const list: Chapter[] = [];
-    for (const [num, data] of Object.entries(chapters)) {
-      if (data.licencied) continue;
-      const chNum = num;
-      let baseName = `Chapter ${chNum}`;
-      if (data.title) {
-        baseName = multiple ? `Ch. ${chNum} - ${data.title}` : data.title;
-        if (data.volume) baseName = `Vol. ${data.volume} ${baseName}`;
-      } else if (data.volume) {
-        baseName = `Vol. ${data.volume} Ch. ${chNum}`;
-      }
-      list.push({
-        name: baseName,
-        url: `${mangaUrl}/${chNum}`,
-        chapterNumber: parseFloat(chNum) || -1,
-        dateUpload: data.last_updated ? data.last_updated * 1000 : undefined,
-      });
-    }
-    return list.sort((a, b) => (b.chapterNumber ?? 0) - (a.chapterNumber ?? 0));
-  }
-
-  private async fetchCatalogue(): Promise<SeriesData[]> {
-    const res = await this.get(`${this.baseUrl}/data/config.json`);
-    const text = typeof res.data === 'string' ? res.data : JSON.stringify(res.data);
-    const config = JSON.parse(text) as ConfigResponse;
-    return this.fetchSeriesFiles(config.LOCAL_SERIES_FILES);
-  }
-
-  private async fetchSeriesFiles(fileNames: string[]): Promise<SeriesData[]> {
-    const promises = fileNames.map(async (fileName) => {
-      try {
-        const res = await this.get(`${this.baseUrl}/data/series/${fileName}`);
-        const text = typeof res.data === 'string' ? res.data : JSON.stringify(res.data);
-        const raw = JSON.parse(text) as Record<string, unknown>;
-        // Handle chapters may be array -> map
-        if (raw['chapters'] !== undefined) {
-          raw['chapters'] = parseChaptersField(raw['chapters']) ?? raw['chapters'];
-        }
-        return raw as unknown as SeriesData;
-      } catch {
-        return null;
-      }
-    });
-    const results = await Promise.all(promises);
-    return results.filter((v): v is SeriesData => v !== null);
+  private fromJson<T>(data: unknown): T {
+    return (typeof data === 'string' ? JSON.parse(data) : data) as T;
   }
 
   async getPopular(page = 1): Promise<SearchResult> {
-    if (page > 1) return { mangas: [], hasNextPage: false };
-    const catalogue = await this.fetchCatalogue();
-    return { mangas: catalogue.map((s) => this.toManga(s)), hasNextPage: false };
+    return this.fetchWorks(page, 'popular');
   }
 
-  async getLatest(_page = 1): Promise<SearchResult> {
-    throw new Error(`${this.name}: getLatest() not implemented`);
+  async getLatest(page = 1): Promise<SearchResult> {
+    return this.fetchWorks(page, 'latest');
   }
 
   async getSearch(query: string, page = 1): Promise<SearchResult> {
-    const trimmed = query.trim();
-    if (!trimmed) return this.getPopular(page);
-    if (page > 1) return { mangas: [], hasNextPage: false };
-    const catalogue = await this.fetchCatalogue();
-    const lower = trimmed.toLowerCase();
-    const matches = catalogue.filter((s) =>
-      s.title.toLowerCase().includes(lower) ||
-      (s.author?.toLowerCase().includes(lower) ?? false) ||
-      (s.artist?.toLowerCase().includes(lower) ?? false) ||
-      (s.alternative_titles?.some((t) => t.toLowerCase().includes(lower)) ?? false)
-    );
-    return { mangas: matches.map((s) => this.toManga(s)), hasNextPage: false };
+    return this.fetchWorks(page, undefined, query);
+  }
+
+  private async fetchWorks(page: number, sort?: string, query?: string): Promise<SearchResult> {
+    const params = new URLSearchParams({
+      type: 'manga',
+      page: String(page),
+      limit: '24',
+    });
+    if (sort) params.set('sort', sort);
+    if (query?.trim()) params.set('q', query.trim());
+    const res = await this.get(`${this.apiUrl}/works?${params.toString()}`);
+    const data = this.fromJson<WorksResponse>(res.data);
+    const items = Array.isArray(data.items) ? data.items : [];
+    return {
+      mangas: items.map(work => this.toManga(work)),
+      hasNextPage: data.page * data.limit < data.total,
+    };
+  }
+
+  private slugFrom(mangaUrl: string): string {
+    try {
+      const segments = new URL(mangaUrl, this.baseUrl).pathname.split('/').filter(Boolean);
+      const index = segments[0] === 'oeuvres' ? 1 : 0;
+      return segments[index] ?? '';
+    } catch {
+      return '';
+    }
   }
 
   async getMangaDetails(mangaUrl: string): Promise<Partial<Manga>> {
-    try {
-      const res = await this.get(mangaUrl);
-      const $ = this.$(res.data as string);
-      const raw = $(SERIES_DATA_SELECTOR).html();
-      if (raw) {
-        const series = JSON.parse(raw) as SeriesData;
-        if (series.chapters !== undefined) {
-          const parsed = parseChaptersField(series.chapters as unknown);
-          if (parsed) (series as unknown as Record<string, unknown>)['chapters'] = parsed;
-        }
-        return this.toDetailedManga(series);
-      }
-    } catch {
-      // fallback to catalogue
-    }
-    // Fallback via catalogue slug search
-    try {
-      const urlObj = new URL(mangaUrl, this.baseUrl);
-      const slug = urlObj.pathname.split('/').filter(Boolean)[0] ?? '';
-      if (!slug) return {};
-      const wanted = this.slugAlphanumeric(slug);
-      const catalogue = await this.fetchCatalogue();
-      const match = catalogue.find((s) => this.slugAlphanumeric(toSlug(s.title)) === wanted);
-      if (match) return this.toDetailedManga(match);
-    } catch {
-      // ignore
-    }
-    return {};
+    const slug = this.slugFrom(mangaUrl);
+    if (!slug) return {};
+    const res = await this.get(`${this.apiUrl}/works/${encodeURIComponent(slug)}`);
+    const data = this.fromJson<DetailsDto>(res.data);
+    const category = data.category
+      ? data.category.charAt(0).toUpperCase() + data.category.slice(1)
+      : '';
+    const genres = [category, ...(data.tags ?? [])].filter(Boolean);
+    const altTitles = (data.altTitles ?? []).filter(Boolean);
+    const altBlock = altTitles.length > 0 ? `Titres alternatifs :\n${altTitles.join('\n')}` : '';
+    const description = data.description && !/pas de synopsis/i.test(data.description)
+      ? data.description
+      : '';
+    const year = data.releaseDate?.slice(0, 4);
+    const yearBlock = year ? `Parution : ${year}` : '';
+
+    return {
+      title: data.title,
+      url: `${this.baseUrl}/oeuvres/${data.slug}`,
+      thumbnailUrl: data.coverUrl ?? '',
+      lang: this.lang,
+      author: data.author?.trim() || undefined,
+      artist: data.artist?.trim() || undefined,
+      status: data.status ? STATUSES[data.status] ?? 3 : 3,
+      genre: [...new Set(genres)].join(', ') || undefined,
+      description: [description, altBlock, yearBlock].filter(Boolean).join('\n\n') || undefined,
+    };
   }
 
   async getChapterList(mangaUrl: string): Promise<Chapter[]> {
-    try {
-      const res = await this.get(mangaUrl);
-      const $ = this.$(res.data as string);
-      const raw = $(SERIES_DATA_SELECTOR).html();
-      if (raw) {
-        const series = JSON.parse(raw) as SeriesData;
-        if (series.chapters !== undefined) {
-          const parsed = parseChaptersField(series.chapters as unknown);
-          if (parsed) (series as unknown as Record<string, unknown>)['chapters'] = parsed;
-        }
-        return this.buildChapterList(series);
+    const slug = this.slugFrom(mangaUrl);
+    if (!slug) return [];
+    const res = await this.get(`${this.apiUrl}/works/${encodeURIComponent(slug)}/chapters?order=desc`);
+    const data = this.fromJson<ChaptersResponse>(res.data);
+    const chapters: Chapter[] = [];
+
+    for (const group of data.groups ?? []) {
+      for (const item of group.chapters ?? []) {
+        const label = item.label || (item.number ? `Ch. ${item.number}` : 'Chapitre spécial');
+        const name = [
+          group.volume ? `Vol. ${group.volume}` : '',
+          label,
+          item.title ? `- ${item.title}` : '',
+        ].filter(Boolean).join(' ');
+        const number = item.number ? Number.parseFloat(item.number) : Number.NaN;
+        const date = item.publishedAt ? Date.parse(item.publishedAt) : Number.NaN;
+        const scanlator = (item.teams ?? []).map(team => team.name).filter(Boolean).join(', ');
+        chapters.push({
+          name,
+          url: `${this.baseUrl}/oeuvres/${encodeURIComponent(slug)}/chapitre/id/${item.id}`,
+          chapterNumber: Number.isFinite(number) ? number : undefined,
+          dateUpload: Number.isNaN(date) ? undefined : date,
+          scanlator: scanlator || undefined,
+        });
       }
-    } catch {
-      // fallback
     }
-    // fallback catalogue
-    try {
-      const urlObj = new URL(mangaUrl, this.baseUrl);
-      const slug = urlObj.pathname.split('/').filter(Boolean)[0] ?? '';
-      const wanted = this.slugAlphanumeric(slug);
-      const catalogue = await this.fetchCatalogue();
-      const match = catalogue.find((s) => this.slugAlphanumeric(toSlug(s.title)) === wanted);
-      if (match) return this.buildChapterList(match);
-    } catch {
-      // ignore
-    }
-    return [];
+
+    return chapters;
   }
 
   async getPageList(chapterUrl: string): Promise<Page[]> {
-    const res = await this.get(chapterUrl);
-    const $ = this.$(res.data as string);
-    const chapterNumber = chapterUrl.trim().replace(/\/$/, '').split('/').pop() ?? '';
-    const raw = $(READER_DATA_SELECTOR).html();
-    if (!raw) throw new Error(`Reader data not found for chapter ${chapterNumber}`);
-    const readerData = JSON.parse(raw) as LocalReaderData;
-    const chapters = parseChaptersField(readerData.series.chapters as unknown);
-    const chapterData = chapters?.[chapterNumber];
-    if (!chapterData) throw new Error(`Chapter ${chapterNumber} not found`);
-    const chapterGroups = chapterData.groups;
-    if (!chapterGroups) throw new Error(`Chapter URL not found for chapter ${chapterNumber}`);
-    const chapterLink = Object.values(chapterGroups)[0];
-    if (!chapterLink) throw new Error(`Chapter URL not found for chapter ${chapterNumber}`);
-
-    let imageUrls: string[];
-    if (chapterLink.includes('imgchest')) {
-      const chapterId = chapterLink.split('/').pop() ?? '';
-      const apiRes = await this.get(`${this.baseUrl}/api/imgchest-chapter-pages?id=${encodeURIComponent(chapterId)}`);
-      const text = typeof apiRes.data === 'string' ? apiRes.data : JSON.stringify(apiRes.data);
-      const pages = JSON.parse(text) as PageData[];
-      imageUrls = pages.map((p) => p.link);
-    } else {
-      const apiRes = await this.get(`${this.baseUrl}${chapterLink}`);
-      const text = typeof apiRes.data === 'string' ? apiRes.data : JSON.stringify(apiRes.data);
-      const pages = JSON.parse(text) as string[];
-      imageUrls = pages;
-    }
-    return imageUrls.map((url, index) => ({ index, imageUrl: url }));
+    const match = /\/chapitre\/id\/([^/?#]+)/.exec(chapterUrl);
+    const id = match?.[1] ?? chapterUrl.replace(/\/$/, '').split('/').pop() ?? '';
+    if (!id) throw new Error('Les Poroiniens: chapter id missing');
+    const res = await this.get(`${this.apiUrl}/chapters/${encodeURIComponent(id)}`);
+    const data = this.fromJson<PagesResponse>(res.data);
+    return (data.pages ?? []).map((url, index) => ({
+      index,
+      imageUrl: this.absUrl(url),
+    }));
   }
 }

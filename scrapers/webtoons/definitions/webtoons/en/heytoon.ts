@@ -9,7 +9,7 @@ interface Comic {
 
 export class HeytoonScraper extends BaseScraper {
   readonly name = 'ToonHey';
-  readonly baseUrl = 'https://toonhey.com';
+  readonly baseUrl = 'https://toonhey.net';
   readonly lang = 'en';
 
   async getPopular(page = 1): Promise<SearchResult> {
@@ -77,7 +77,7 @@ export class HeytoonScraper extends BaseScraper {
     if (genre) manga.genre = genre;
     const badges = $('.badgeArea span').toArray().map(el => $(el).text().trim());
     if (badges.some(b => b.includes('Up'))) manga.status = 1;
-    else if (badges.some(b => b.includes('Completed'))) manga.status = 2;
+    else if (badges.some(b => b.includes('Completed'))) manga.status = 0;
     return manga;
   }
 
@@ -87,7 +87,7 @@ export class HeytoonScraper extends BaseScraper {
     const chapters = $('.episodeListConPC a#episodeItemCon').toArray().map(el => {
       const a = $(el);
       return {
-        name: a.find('.comicInfo p.episodeStitle').first().text().trim(),
+        name: a.find('.comicInfo p.episodeStitle').first().text().trim().replace(/ - read$/i, '').trim(),
         url: this.absUrl(a.attr('href') || ''),
         dateUpload: this.parseChapterDate(a.find('.comicInfo .episodeDate').first().text().trim()),
       };

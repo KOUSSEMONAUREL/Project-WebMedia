@@ -43,6 +43,10 @@ export class SushiScanScraper extends MangaThemesiaScraper {
     return '.infotable tr:contains(Auteur) td:last-child';
   }
 
+  protected override get seriesArtistSelector(): string {
+    return '.infotable tr:contains(Dessinateur) td:last-child';
+  }
+
   protected override get seriesStatusSelector(): string {
     return '.infotable tr:contains(Statut) td:last-child';
   }
@@ -55,21 +59,18 @@ export class SushiScanScraper extends MangaThemesiaScraper {
     const details = super.mangaDetailsParse($, mangaUrl);
     const status = $(this.seriesStatusSelector).first().text().trim();
     if (status) details.status = parseStatus(status);
+    const info = $('.infotable tr:contains(Année), .infotable tr:contains(Prépublication)')
+      .map((_index, element) => {
+        const cells = $(element).find('td');
+        if (cells.length < 2) return '';
+        const label = cells.eq(0).text().trim();
+        const value = cells.eq(1).text().trim();
+        return label && value ? `${label} ${value}` : '';
+      })
+      .get()
+      .filter(Boolean);
+    if (info.length > 0) details.description = [details.description, ...info].filter(Boolean).join('\n\n');
     return details;
-  }
-
-  protected override async searchMangaFetch(page: number, query: string, order: string): Promise<string> {
-    const url = new URL(this.baseUrl);
-    if (query) {
-      url.pathname = page > 1 ? `/page/${page}/` : '/';
-      url.searchParams.set('s', query.trim());
-    } else {
-      url.pathname = `${this.mangaUrlDirectory}/`;
-      url.searchParams.set('page', String(page));
-      if (order) url.searchParams.set('order', order);
-    }
-    const res = await this.get(url.toString());
-    return String(res.data);
   }
 
   protected override parseChapterDate(date: string | null): number {

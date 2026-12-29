@@ -93,9 +93,10 @@ export class AllAnimeScraper extends BaseScraper {
   }
 
   async getSearch(query: string, page = 1): Promise<SearchResult> {
+    const normalized = query.replace(/(?:['’]s\b|['’"&\s])+/g, ' ').trim() || undefined;
     const data = await this.query<{ mangas?: { edges?: SearchManga[] } }>(SEARCH_QUERY, {
       search: {
-        query: query.trim() || undefined,
+        query: normalized,
         isManga: true,
         allowAdult: false,
         allowUnknown: false,
