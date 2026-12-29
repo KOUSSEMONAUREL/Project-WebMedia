@@ -22,3 +22,8 @@
 - Date de contexte : `2026-10-18`
 - Issue de contexte : `#486`
 - Cellules brutes : `["`en/batcave`", "`batcave.biz`", "UNKNOWN", "`403` + **5 284 o**, `<title>Just a moment...</title>`, `server: cloudflare` et **`cf-mitigated: challenge`**, identique via WARP et sans tunnel", "idem"]`
+
+## Recheck local 2026-12-29
+
+- `GET /`, `/manga/`, `/series`, `/genre/all` → **403**, corps `403 Forbidden`, `server: cloudflare` (classement sonde `OUI (Cloudflare, HTTP 403)`) ; challenge Cloudflare déjà constaté en CI.
+- L'upstream `en/batcave` embarque `BatCave.kt`, `Filters.kt`, `Dto.kt` et `DleGuardResolver.kt` (résolveur DLE). Source non portée ; verdict `UNKNOWN` maintenu faute de sonde `CHALLENGE` exploitable par le gate.

@@ -22,3 +22,8 @@
 - Date de contexte : `2026-12-29`
 - Issue de contexte : `#830`
 - Cellules brutes : `["`fr/banchanscan`", "`banchanscan.fr`", "UNKNOWN", "`GET /` → **403**, **4 965 o**, `<title>Just a moment...</title>`, `cf-mitigated: challenge`, `server: cloudflare` ; `www.banchanscan.fr` ne résout pas (`curl: (6)`). `LIVE_UNVERIFIED: CI challenge`", "Le catalogue répond sans challenge Cloudflare depuis la CI"]`
+
+## Recheck local 2026-12-29
+
+- `GET /`, `/manga/`, `/catalogue/` → **403**, corps `Your request was blocked.`, en-têtes Cloudflare (classement sonde `OUI (Cloudflare, HTTP 403)`).
+- Aucun interceptor anti-bot dans l'upstream `fr/banchanscan`. Source non portée ; verdict `UNKNOWN` maintenu faute de sonde `CHALLENGE` exploitable par le gate.

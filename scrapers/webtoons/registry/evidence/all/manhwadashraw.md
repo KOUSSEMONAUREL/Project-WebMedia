@@ -1,19 +1,19 @@
 # all/manhwadashraw
 
 - Fichier canonique : `scrapers/webtoons/registry/sources.jsonl`
-- Verdict courant : `UNKNOWN`
+- Verdict courant : `BLOCKED`
 - Domaine upstream : `manhwa-raw.com`
-- Derniere revision : `2026-12-12`
-- Issue : `#786`
+- Derniere revision : `2026-12-29`
+- Issue : `#830`
 - Archive integrale : `scrapers/webtoons/registry/history/SOURCES_NON_SCRAPPABLES-2026-12-29.md`
 
 ## Decision courante
 
-**Resume** : GET / → 403, 4 812 o, <title>Just a moment...</title>, cf-mitigated: challenge, server: cloudflare. LIVE_UNVERIFIED: CI challenge, LOCAL_RECHECK: VPNGate
+**Resume** : GET / → 403, 5 008 o, <title>Just a moment...</title>, cf-mitigated: challenge, server: cloudflare ; challenge Cloudflare persistant en CI et localement. Anti-bot standard, pas site mort. LOCAL_RECHECK: 403 Cloudflare
 
-**Preuve complete** : `GET /` → **403**, **4 812 o**, `<title>Just a moment...</title>`, `cf-mitigated: challenge`, `server: cloudflare`. `LIVE_UNVERIFIED: CI challenge`, `LOCAL_RECHECK: VPNGate`
+**Preuve complete** : `GET /` → **403**, **5 008 o**, `<title>Just a moment...</title>`, `cf-mitigated: challenge`, `server: cloudflare`. Challenge Cloudflare persistant en CI et localement ; aucun catalogue rendu. `LOCAL_RECHECK: 403 Cloudflare`, `LIVE_UNVERIFIED: CI challenge`
 
-**Condition de revivification** : Un GET sans navigateur rend le catalogue depuis la CI
+**Condition de revivification** : Le catalogue et les fiches répondent sans challenge Cloudflare depuis la CI
 
 ## Historique des detections
 
