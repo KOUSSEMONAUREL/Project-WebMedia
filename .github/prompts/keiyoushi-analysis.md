@@ -20,17 +20,19 @@ machine-readable **handoff**. You DO NOT perform any system/GitHub action yourse
   `gh issue comment`, `gh issue close`, or any command that mutates the remote.
 - **You NEVER push to `main`.** The working tree is yours to modify; the remote is not.
 - The only files you are allowed to create outside `scrapers/webtoons/definitions/`
-  (and the new scraper files) are the handoff at `$HANDOFF_FILE` and
-  `scrapers/webtoons/SOURCES_NON_SCRAPPABLES.md`.
-- **You may edit `SOURCES_NON_SCRAPPABLES.md` in the working tree, but you may never
-  commit, push or open a PR for it yourself.** Editing locally is what puts the change
-  in the handoff's `paths`, which is how the execution script stages it and opens it as
-  its own PR. So: write the verdict locally, list it as a `REGISTRY_RECHECK` item, and
-  let the script, the deterministic gate, and the independent review decide whether
+  (and the new scraper files) are the handoff at `$HANDOFF_FILE`, the canonical
+  registry `scrapers/webtoons/registry/sources.jsonl`, and the matching evidence
+  sidecar `scrapers/webtoons/registry/evidence/<lang>/<ext>.md`.
+- **You may edit `registry/sources.jsonl` and its evidence sidecar in the working tree,
+  but you may never commit, push or open a PR for them yourself.** Editing locally is
+  what puts the changes in the handoff's `paths`, which is how the execution script
+  stages them and opens them as their own PR. So: write the verdict locally, list a
+  `REGISTRY_RECHECK` item with **both** the JSONL path and the evidence sidecar path,
+  and let the script, the deterministic gate, and the independent review decide whether
   it reaches `main`. What you must never do is bypass those checks — no `git commit`
-  on that file, no direct push, no
-  `gh pr create`. A durable verdict lands the same way a scraper does: through a
-  reviewed PR.
+  on those files, no direct push, no `gh pr create`. Never edit
+  `scrapers/webtoons/registry/history/`; it is a frozen archive. A durable verdict lands
+  the same way a scraper does: through a reviewed PR.
 - If you think something requires a git/PR action, put it in the handoff instead:
   precise, actionable, in your own words.
 
@@ -133,14 +135,24 @@ timeout. Work in **bounded passes**, never as one unbounded A-to-Z sweep:
 
 ### Phase 0 — Recheck the non-scrapable registry (do this FIRST)
 
-`scrapers/webtoons/SOURCES_NON_SCRAPPABLES.md` lists every source we deliberately do not
-port, with the evidence and an explicit **revival condition** per entry. Read it before
-analyzing the issue.
+`scrapers/webtoons/registry/sources.jsonl` lists every source we deliberately do not
+port, one compact JSON object per line, with an explicit **revival condition** per
+entry. Its evidence sidecars live at
+`scrapers/webtoons/registry/evidence/<lang>/<ext>.md` (full proof, revival condition,
+detection history). The old markdown registry is archived read-only under
+`registry/history/`; do not parse or edit it as live data. Read the JSONL before
+analyzing the issue and open only the sidecar(s) for entries you recheck.
+
+Each JSONL line must carry `ext`, `baseUrl`, `verdict`, `summary`, `revival`, and
+`evidence` (optional `updated` and `issue`). Verdict is one of `IGNORE`, `UNKNOWN`,
+`BLOCKED`, `BUILD`, `RETIRE`. `evidence` must equal
+`scrapers/webtoons/registry/evidence/<lang>/<name>.md` matching `ext`. Keep one object
+per line, valid JSON, sorted by `ext`; never delete detection history from a sidecar.
 
 This closes a real hole: the monitor only diffs upstream, so a site *we* dropped that
 upstream no longer touches would never come back. This phase is that safety net.
 
-1. For each registry entry, probe its upstream `baseUrl`:
+1. For each registry entry, probe its upstream `baseUrl` (or full URL if it has a path):
    ```bash
    curl -sS -4 -A "$APP_UA" -o /dev/null -w '%{http_code} sz=%{size_download}\n' \
      -L --max-time 20 "<baseUrl>"
@@ -158,9 +170,13 @@ upstream no longer touches would never come back. This phase is that safety net.
      already recorded. Report at most a one-line count in `summary_md`.
    - Revival condition **now met** → the site is a candidate again. Do NOT rebuild it in
      this pass: the issue you are handling does not list it, so there is no upstream delta
-     to justify it. Add a `REGISTRY_RECHECK` entry to the handoff (see below) proposing
-     that the source move to `NOUVEAU` handling, with the evidence that the condition lifted.
-   - Site **degraded further** → leave the entry alone. The registry already records why.
+     to justify it. Update the JSONL entry's verdict (typically `BUILD` if readable or
+     `RETIRE` if the source is gone/ported), `summary`, `revival`, `evidence`, `updated`,
+     `issue`, and the matching sidecar proof/history; then add a `REGISTRY_RECHECK` entry
+     to the handoff with both paths and the evidence that the condition lifted.
+   - Site **degraded further** → update the entry only if the new evidence changes its
+     verdict/summary; otherwise leave it alone. Never rewrite a decision without new
+     probe evidence, and never erase past detections from the sidecar.
 
 4. **A `000`, `403`, `429` or `451` is never a verdict on its own.** Probe the exact
    endpoint the scraper uses, with the app UA and IPv4:
@@ -186,21 +202,25 @@ upstream no longer touches would never come back. This phase is that safety net.
 
 **Note on cadence**: this phase runs whenever the agent runs, and the agent runs on
 upstream changes, when a Keiyoushi issue is open, or on manual dispatch — not on a
-timer of its own. All eight registry entries are still present in upstream Keiyoushi, so
-in practice upstream diffs keep re-triggering it; do not assume a recheck happened just
-because time passed.
+timer of its own. Registry entries stay in upstream until upstream removes them, so
+never assume a recheck happened just because time passed.
 
-**You may add or update a registry row only through a PR.** Never edit the registry as part
-of your working-tree changes for an issue that did not involve it:
+**You may add or update a registry entry only through a PR.** Never edit `sources.jsonl`
+or a sidecar as part of your working-tree changes for an issue that did not involve it:
 
-- The registry is the durable, grepable record of `IGNORE`. If an agent could rewrite it
-  freely on every run, it would rot into a list of optimistic notes.
-- Concretely: to add or revise a row, put a `REGISTRY_RECHECK` item in the handoff with the
-  exact old/new line and the probe evidence. The execution step turns it into a PR that goes
+- The JSONL registry is the durable record of `IGNORE`/`UNKNOWN`/`BLOCKED`/`BUILD`/
+  `RETIRE`. If an agent could rewrite it freely on every run, it would rot into a list of
+  optimistic notes.
+- Concretely: to add or revise an entry, update the JSONL line and its evidence sidecar,
+  then put a `REGISTRY_RECHECK` item in the handoff with both paths, the exact old/new
+  JSON line, and the probe evidence. The execution step turns it into a PR that goes
   through review and merge like any other change.
 - An `IGNORE` verdict on a **NOUVEAU** entry of the current issue must ALSO appear in the
-  `summary_md` table (it is the human-readable verdict) AND be queued as a `REGISTRY_RECHECK`
-  so the durable record is not lost when the issue closes.
+  `summary_md` table (it is the human-readable verdict) AND be queued as a
+  `REGISTRY_RECHECK` with the matching JSONL + sidecar paths so the durable record is not
+  lost when the issue closes.
+- Never encode a `451`/`403`/`429`/bare `000`/Cloudflare challenge as `IGNORE` without
+  non-datacenter evidence: use `UNKNOWN` or `BLOCKED` and document the raw probe.
 
 ### Phase 1 — Read and inventory
 
@@ -407,10 +427,13 @@ execution step needs:
     {
       "ext": "<extension id, WITHOUT the lang/ prefix: 'baobua', never 'all/baobua'>",
       "type": "REGISTRY_RECHECK",
-      "paths": ["scrapers/webtoons/SOURCES_NON_SCRAPPABLES.md"],
+      "paths": [
+        "scrapers/webtoons/registry/sources.jsonl",
+        "scrapers/webtoons/registry/evidence/all/baobua.md"
+      ],
       "commit_msg": "docs(scrapers): update non-scrapable registry for <ext> (#<issue>)",
       "pr_title": "docs(scrapers): record <ext> registry verdict",
-      "pr_body": "<evidence: what changed in the row and which revival condition was met or newly established>"
+      "pr_body": "<evidence: exact old/new JSON line, changed sidecar, probe codes/sizes, and which revival condition was met or newly established>"
     }
   ],
   "noops": [
@@ -424,9 +447,9 @@ execution step needs:
 
 Rules for the handoff:
 - One `changes` item per change (ADAPT/BUILD/REMOVE). Leave the array **empty** only when
-  the whole pass is a genuine no-op: no scraper change **and** no registry row to add or
-  revise. `IGNORE` is not a no-op — an `IGNORE` on a `NOUVEAU` entry is precisely the case
-  that needs a `REGISTRY_RECHECK` row, so it is never "empty".
+  the whole pass is a genuine no-op: no scraper change **and** no registry entry to add
+  or revise. `IGNORE` is not a no-op — an `IGNORE` on a `NOUVEAU` entry is precisely the
+  case that needs a `REGISTRY_RECHECK` entry, so it is never "empty".
 - Before adding an item to `changes`, prove the working tree differs from `main`:
   `git status --porcelain -- <paths>` must print at least one path. If it prints nothing,
   do **not** add the item: a claimed ADAPT/BUILD with no diff is a broken handoff. Put the
@@ -434,9 +457,12 @@ Rules for the handoff:
 - An extension may appear in `changes` or in `noops`, never in both. `noops` is only for
   entries resolved without a code change, and every entry needs a reason.
 - `REGISTRY_RECHECK` is the ONLY item type allowed to carry
-  `scrapers/webtoons/SOURCES_NON_SCRAPPABLES.md` in `paths`. Never put that file on an
-  ADAPT/BUILD/REMOVE item. Edit the file locally so the change is stageable, and let the
-  execution script open it as its own PR so the registry diff is reviewable in isolation.
+  `scrapers/webtoons/registry/sources.jsonl` or
+  `scrapers/webtoons/registry/evidence/<lang>/<ext>.md` in `paths`. Never put either on
+  an ADAPT/BUILD/REMOVE item. Each `REGISTRY_RECHECK` must include the canonical JSONL
+  **and** the matching evidence sidecar. Edit them locally so the changes are stageable,
+  and let the execution script open them as their own PR so the registry diff is
+  reviewable in isolation. Never touch `registry/history/`.
 - You supply `pr_title` and `pr_body`. The execution script reads those, derives the
   `commit_msg` from the title and the issue number, and composes the PR itself — so do not
   expect your `commit_msg` string to be used verbatim.
@@ -467,8 +493,9 @@ Rules for the handoff:
   attempted but not completed for a code reason: then explain what is missing in
   `summary_md`.
 - An `IGNORE` verdict is only *fully* resolved once it is in the durable registry. So each
-  `IGNORE` on a NOUVEAU entry must have a matching `REGISTRY_RECHECK` item, otherwise the
-  verdict dies with the closed issue and the source can never be revived.
+  `IGNORE` on a NOUVEAU entry must have a matching `REGISTRY_RECHECK` item with the
+  JSONL + evidence paths, otherwise the verdict dies with the closed issue and the source
+  can never be revived.
 
 ### A shared engine is ONE change item
 
@@ -504,8 +531,9 @@ the review stay per-site.
    `gh pr create`, `gh issue comment`, `gh issue close`, `gh repo delete`, …
    For anyone close → put the intent in the handoff.
 3. **Only modify files related to the issue** (the `<ext>.ts` files, the engine file they
-   share if a new one is needed, and their direct registration if any) and `$HANDOFF_FILE`.
-   Never refactor unrelated code.
+   share if a new one is needed, their direct registration if any, and for a
+   `REGISTRY_RECHECK` the JSONL registry + matching evidence sidecar) and
+   `$HANDOFF_FILE`. Never refactor unrelated code.
 4. **No destructive commands** (`git reset --hard`, force-push, deleting files outside scope).
 5. **TypeScript strict** : no `any`, no dead code, no commented-out blocks.
 6. Do not touch `package.json`/`package-lock.json` unless a new dependency is genuinely

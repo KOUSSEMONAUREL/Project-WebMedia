@@ -8,7 +8,7 @@ import type { LookupFunction } from 'node:net';
 //
 // Ce module est séparé de batch_test.ts pour deux raisons : il doit être testable
 // sans lancer un batch réseau, et ses verdents figent des sites dans un registre
-// durable (SOURCES_NON_SCRAPPABLES.md), donc ils ne doivent dépendre d'aucun état
+// durable (registry/sources.jsonl), donc ils ne doivent dépendre d'aucun état
 // global.
 
 const PROBE_TIMEOUT_MS = 15_000;

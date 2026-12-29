@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import unittest
@@ -29,6 +30,8 @@ class ScopeTest(unittest.TestCase):
         self.assertTrue(gate.is_allowed_path(
             "scrapers/webtoons/engine/foo.ts"))
         self.assertTrue(gate.is_allowed_path(gate.REGISTRY))
+        self.assertTrue(gate.is_allowed_path(
+            "scrapers/webtoons/registry/evidence/all/foo.md"))
 
     def test_forbidden_paths(self):
         for path in (
@@ -36,6 +39,8 @@ class ScopeTest(unittest.TestCase):
             "scrapers/webtoons/sync/keiyoushi_merge.py",
             "scrapers/webtoons/package.json",
             "scrapers/webtoons/tests/gate_scraper.ts",
+            "scrapers/webtoons/registry/history/SOURCES_NON_SCRAPPABLES-2026-12-29.md",
+            "scrapers/webtoons/registry/evidence/all/../all/foo.md",
         ):
             self.assertFalse(gate.is_allowed_path(path), path)
 
@@ -187,12 +192,87 @@ class RegistryTest(unittest.TestCase):
         "Revérifier au prochain audit |"
     )
 
+    @staticmethod
+    def json_entry(**overrides):
+        entry = {
+            "ext": "all/foo",
+            "baseUrl": "foo.example",
+            "verdict": "IGNORE",
+            "summary": "Domaine expire, aucun catalogue.",
+            "revival": "Revenification lors du prochain audit.",
+            "evidence": "scrapers/webtoons/registry/evidence/all/foo.md",
+            "updated": "2026-12-29",
+            "issue": 830,
+        }
+        entry.update(overrides)
+        return json.dumps(entry, ensure_ascii=False, separators=(",", ":"))
+
     @mock.patch.object(gate, "probe_url", return_value="NON (HTTP 404)")
     def test_valid_row_passes(self, _probe):
         verdict, reason, probes = gate.evaluate_registry([self.row], [])
         self.assertEqual(verdict, "PASS")
         self.assertIn("registry", reason)
         self.assertEqual(len(probes or []), 1)
+
+    @mock.patch.object(gate, "probe_url", return_value="NON (HTTP 404)")
+    def test_json_entry_passes(self, _probe):
+        verdict, reason, probes = gate.evaluate_registry(
+            [self.json_entry()], [])
+        self.assertEqual(verdict, "PASS", reason)
+        self.assertIn("registry", reason)
+        self.assertEqual(len(probes or []), 1)
+
+    @mock.patch.object(gate, "probe_url", return_value="NON (HTTP 404)")
+    def test_json_modified_entry_is_not_a_removal(self, _probe):
+        old = self.json_entry(verdict="UNKNOWN", summary="A verifier.")
+        new = self.json_entry()
+        verdict, reason, _ = gate.evaluate_registry([new], [old])
+        self.assertEqual(verdict, "PASS", reason)
+
+    @mock.patch.object(gate, "probe_url", return_value="NON (HTTP 404)")
+    def test_json_missing_revival_fails(self, _probe):
+        entry = json.loads(self.json_entry())
+        del entry["revival"]
+        verdict, reason, _ = gate.evaluate_registry(
+            [json.dumps(entry, separators=(",", ":"))], [])
+        self.assertEqual(verdict, "FAIL")
+        self.assertIn("missing revival condition", reason)
+
+    @mock.patch.object(gate, "probe_url", return_value="NON (HTTP 404)")
+    def test_json_evidence_path_mismatch_fails(self, _probe):
+        verdict, reason, _ = gate.evaluate_registry(
+            [self.json_entry(
+                evidence="scrapers/webtoons/registry/evidence/fr/foo.md")],
+            [],
+        )
+        self.assertEqual(verdict, "FAIL")
+        self.assertIn("evidence path must be", reason)
+
+    def test_json_invalid_line_fails(self):
+        verdict, reason, _ = gate.evaluate_registry(["{not json"], [])
+        self.assertEqual(verdict, "FAIL")
+        self.assertIn("invalid JSON", reason)
+
+    @mock.patch.object(gate, "probe_url", return_value="NON (HTTP 404)")
+    def test_json_bad_verdict_fails(self, _probe):
+        verdict, reason, _ = gate.evaluate_registry(
+            [self.json_entry(verdict="MAYBE")], [])
+        self.assertEqual(verdict, "FAIL")
+        self.assertIn("unknown verdict", reason)
+
+    @mock.patch.object(gate, "probe_url", return_value="NON (HTTP 404)")
+    def test_json_bad_updated_fails(self, _probe):
+        verdict, reason, _ = gate.evaluate_registry(
+            [self.json_entry(updated="29/12/2026")], [])
+        self.assertEqual(verdict, "FAIL")
+        self.assertIn("invalid updated", reason)
+
+    @mock.patch.object(gate, "probe_url", return_value="NON (HTTP 404)")
+    def test_json_non_string_field_fails(self, _probe):
+        verdict, reason, _ = gate.evaluate_registry(
+            [self.json_entry(summary=123)], [])
+        self.assertEqual(verdict, "FAIL")
+        self.assertIn("summary must be a string", reason)
 
     def test_multi_language_base_url_template(self):
         text = (

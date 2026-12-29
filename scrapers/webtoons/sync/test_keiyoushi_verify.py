@@ -155,6 +155,25 @@ class TestVerifyNoops(unittest.TestCase):
             self._run("CLOSED")
         self.assertEqual(raised.exception.code, 1)
 
+    def test_close_true_accepts_ignore_in_jsonl_registry(self):
+        self.summary = "| all/webtoons | CRITIQUE | IGNORE | bloque |\n"
+        with open(self.registry, "w", encoding="utf-8") as handle:
+            handle.write(
+                '{"ext":"all/webtoons","verdict":"IGNORE"}\n'
+            )
+        self._write(self.handoff, {
+            "issue": 698,
+            "close": True,
+            "summary_md": self.summary,
+            "changes": [],
+        })
+        self._write(self.skipped, {
+            "skipped": [],
+            "noops": [{"ext": "webtoons", "reason": "IGNORE"}],
+        })
+        comment = self._run("CLOSED")
+        comment.assert_not_called()
+
     def test_close_true_rejects_unknown_verdict(self):
         self.summary = "| all/webtoons | CRITIQUE | UNKNOWN | challenge |\n"
         self._write(self.handoff, {

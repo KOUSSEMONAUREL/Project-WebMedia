@@ -18,6 +18,8 @@ GATE_VERSION = 1
 AI_REVIEW_VERSION = 1
 MAX_REASON = 4000
 HEAD_RE = re.compile(r"^[0-9a-fA-F]{40,64}$")
+REGISTRY_PATH = "scrapers/webtoons/registry/sources.jsonl"
+LEGACY_REGISTRY_PATH = "scrapers/webtoons/SOURCES_NON_SCRAPPABLES.md"
 
 
 def load_json(path):
@@ -147,12 +149,29 @@ def uncovered_entries(issue_body, summary_md):
 
 
 def registry_ignored_exts(registry_md):
-    """Extensions du registre portant effectivement un verdict IGNORE."""
+    """Extensions du registre portant effectivement un verdict IGNORE.
+
+    Le format canonique est JSONL (une ligne par source). Les tableaux markdown
+    restent acceptes pour les fixtures historiques et les anciens diffs.
+    """
     if not isinstance(registry_md, str):
         return set()
     exts = set()
     for line in registry_md.splitlines():
-        cells = _table_cells(line)
+        stripped = line.strip()
+        if stripped.startswith("{"):
+            try:
+                entry = json.loads(stripped)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(entry, dict):
+                continue
+            ext = _ext_name(str(entry.get("ext") or ""))
+            verdict = str(entry.get("verdict") or "").strip().upper()
+            if ext and verdict == "IGNORE":
+                exts.add(ext)
+            continue
+        cells = _table_cells(stripped)
         if len(cells) < 2:
             continue
         ext = _ext_name(cells[0])
@@ -166,6 +185,11 @@ def registry_ignored_exts(registry_md):
     return exts
 
 
+def _is_registry_change_path(path):
+    value = str(path)
+    return value in (REGISTRY_PATH, LEGACY_REGISTRY_PATH)
+
+
 def _registry_covered(ext, registry_md, changes):
     if ext in registry_ignored_exts(registry_md):
         return True
@@ -175,7 +199,7 @@ def _registry_covered(ext, registry_md, changes):
         isinstance(change, dict)
         and str(change.get("ext") or "") == ext
         and any(
-            str(path).endswith("SOURCES_NON_SCRAPPABLES.md")
+            _is_registry_change_path(path)
             for path in (change.get("paths") or [])
         )
         for change in changes

@@ -143,6 +143,58 @@ Voir https://example.com/all/ignored et definitions/webtoons/all/nope.ts
             policy.unresolved_close_entries(summary, "", changes), []
         )
 
+    def test_registry_ignored_exts_reads_jsonl(self):
+        registry = "\n".join([
+            '{"ext":"all/foo","verdict":"IGNORE"}',
+            '{"ext":"all/bar","verdict":"UNKNOWN"}',
+            '{"ext":"en/baz","verdict":"ignore"}',
+            '{"ext":"fr/qux","verdict":"RETIRE"}',
+            "not a valid line",
+        ])
+        self.assertEqual(
+            policy.registry_ignored_exts(registry), {"all/foo", "en/baz"}
+        )
+
+    def test_unresolved_close_entries_reads_jsonl_registry(self):
+        summary = (
+            "| `all/foo` | NOUVEAU | IGNORE | pas de catalogue |\n"
+            "| `en/bar` | NOUVEAU | IGNORE | absent |\n"
+        )
+        registry = (
+            '{"ext":"all/foo","verdict":"IGNORE"}\n'
+            '{"ext":"en/bar","verdict":"UNKNOWN"}\n'
+        )
+        self.assertEqual(
+            policy.unresolved_close_entries(summary, registry, []),
+            ["en/bar (IGNORE sans registre)"],
+        )
+
+    def test_registry_coverage_accepts_jsonl_pr_path(self):
+        summary = "| `all/foo` | NOUVEAU | IGNORE | pas de catalogue |\n"
+        changes = [{
+            "ext": "all/foo",
+            "type": "REGISTRY_RECHECK",
+            "paths": [
+                "scrapers/webtoons/registry/sources.jsonl",
+                "scrapers/webtoons/registry/evidence/all/foo.md",
+            ],
+        }]
+        self.assertEqual(
+            policy.unresolved_close_entries(summary, "", changes), []
+        )
+
+    def test_registry_coverage_rejects_evidence_only_change(self):
+        summary = "| `all/foo` | NOUVEAU | IGNORE | pas de catalogue |\n"
+        changes = [{
+            "ext": "all/foo",
+            "type": "REGISTRY_RECHECK",
+            "paths": ["scrapers/webtoons/registry/evidence/all/foo.md"],
+        }]
+        self.assertEqual(
+            policy.unresolved_close_entries(summary, "", changes),
+            ["all/foo (IGNORE sans registre)"],
+        )
+
 
 class EffectiveReviewTest(unittest.TestCase):
     def test_no_ai_falls_back_to_gate(self):

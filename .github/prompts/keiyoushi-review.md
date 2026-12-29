@@ -80,8 +80,9 @@ size; if the missing portion could change the verdict, use `HOLD`.
      `chapters`, or `pages` non-zero). Set `live_verified: true` and copy the
      exact counts into `live_evidence`. If the gate did not record counts,
      keep `HOLD`; do not invent a probe.
-   - registry PR: `gate.checks.registry_ok` is `true`, the row is valid in the
-     diff, and the gate evidence is concrete. Set `registry_ok: true`.
+   - registry PR: `gate.checks.registry_ok` is `true`, the JSONL entry and evidence
+     sidecar are valid in the diff, and the gate evidence is concrete. Set
+     `registry_ok: true`.
    A `403`, `429`, `451`, Cloudflare challenge, timeout, or empty body is
    **not** live verification.
 5. **Do not call tools, run commands, or network probes.** Do not use
@@ -119,29 +120,41 @@ size; if the missing portion could change the verdict, use `HOLD`.
 6. **Head integrity.** Copy `head_sha` exactly from the gate entry. Do not
    review a different head.
 
-## Registry checks (`SOURCES_NON_SCRAPPABLES.md` only)
+## Registry checks (`registry/sources.jsonl` + evidence sidecar only)
 
-A registry row is a durable claim that we refuse to maintain a port. Judge the
-evidence, not the prose.
+A registry entry is a durable claim that we refuse to maintain a port. The
+canonical record is one compact JSON object per line in
+`scrapers/webtoons/registry/sources.jsonl`; each `ext` has a matching evidence
+sidecar at `scrapers/webtoons/registry/evidence/<lang>/<ext>.md` holding the full
+proof, revival condition, and detection history. Judge the evidence, not the
+prose.
 
-1. Use the `baseUrl` and registry evidence recorded in the gate entry and the
-   diff. Do not fetch upstream or run probes.
+1. A valid registry PR touches only `registry/sources.jsonl` and matching
+   evidence sidecar(s). Mixing code, touching `registry/history/`, deleting
+   history, or editing unrelated files is a scope `FAIL`. Each JSONL line must
+   carry `ext`, `baseUrl`, `verdict`, `summary`, `revival`, and `evidence`;
+   `evidence` must equal `scrapers/webtoons/registry/evidence/<lang>/<ext>.md`.
+   `verdict` is one of `IGNORE`, `UNKNOWN`, `BLOCKED`, `BUILD`, `RETIRE`.
+2. Use the `baseUrl` and evidence recorded in the gate entry, the diff, and the
+   sidecar. Do not fetch upstream or run probes.
    Probe legend: `OUI (...)` means HTTP 200 and the site responds;
    `CHALLENGE (...)` is an interstitial; `BLOCK IP` is an IP ban; and
    `NON (HTTP 404/410)` is dead. `OUI (Cloudflare)` is not a challenge and is
-   consistent with a `RETIRÉ` row backed by 200 responses. A root `NON
-   (HTTP 404/410)` probe is not a contradiction when the row documents a
+   consistent with a `RETIRE` entry backed by 200 responses. A root `NON
+   (HTTP 404/410)` probe is not a contradiction when the entry documents a
    POST/API endpoint that returns content; judge that concrete endpoint
    evidence.
-2. `FAIL` a row whose verdict rests only on `000`, `403`, `429`, `451 code
-   1026`, or a Cloudflare challenge. That describes the runner's IP, not the
-   site. The correct verdict there is `UNKNOWN` plus `LOCAL_RECHECK:
-   VPNGate`, or `IGNORE` backed by a property of the site.
-3. `PASS` only if the row keeps the verdict, concrete evidence (codes and
-   sizes), and an explicit revival condition. A row without a revival
-   condition is a `FAIL`.
-4. For a `PASS` on a registry PR, set `registry_ok: true`.
-5. If the evidence is missing or truncated enough to prevent a decision, use
+3. `FAIL` a verdict that rests only on `000`, `403`, `429`, `451 code 1026`, or
+   a Cloudflare challenge. That describes the runner's IP, not the site. The
+   correct verdict there is `UNKNOWN` or `BLOCKED` plus `LOCAL_RECHECK:
+   VPNGate`, never `IGNORE` without a site property.
+4. `PASS` only if the entry keeps a supported verdict, concrete proof (codes
+   and sizes) in `summary` and/or the evidence sidecar, and an explicit revival
+   condition. An entry without a revival condition is a `FAIL`; bare `n/a` or
+   `-` is valid only for `RETIRE`, while a permanent-property explanation such
+   as `n/a, source mono-oeuvre` is acceptable when justified.
+5. For a `PASS` on a registry PR, set `registry_ok: true`.
+6. If the evidence is missing or truncated enough to prevent a decision, use
    `HOLD`.
 
 ## Verdict JSON

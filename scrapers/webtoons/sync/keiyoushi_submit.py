@@ -50,11 +50,23 @@ COMMITTER_NAME = "github-actions[bot]"
 COMMITTER_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 
 ENGINE_DIR = "scrapers/webtoons/engine/"
-REGISTRY_FILE = "scrapers/webtoons/SOURCES_NON_SCRAPPABLES.md"
-# REGISTRY_RECHECK porte la mise a jour de SOURCES_NON_SCRAPPABLES.md dans son
-# propre groupe (et donc sa propre PR) : un verdict de site engage une decision
+REGISTRY_FILE = "scrapers/webtoons/registry/sources.jsonl"
+REGISTRY_EVIDENCE_PREFIX = "scrapers/webtoons/registry/evidence/"
+REGISTRY_EVIDENCE_RE = re.compile(
+    r"^scrapers/webtoons/registry/evidence/[a-z]{2,3}/"
+    r"[A-Za-z0-9][A-Za-z0-9_.-]*\.md$"
+)
+# REGISTRY_RECHECK porte la mise a jour du registre canonique dans son propre
+# groupe (et donc sa propre PR) : un verdict de site engage une decision
 # durable, il ne doit jamais etre commite avec un scraper dans le meme commit.
 VALID_TYPES = ("BUILD", "ADAPT", "REMOVE", "REGISTRY_RECHECK", "FIX")
+
+
+def is_registry_path(path: str) -> bool:
+    return bool(
+        path == REGISTRY_FILE
+        or REGISTRY_EVIDENCE_RE.fullmatch(path)
+    )
 
 
 def safe_ext(ext: str) -> str:
@@ -129,8 +141,8 @@ def group_title(group: list[dict]) -> str:
     if len(group) == 1:
         return group[0]["pr_title"]
     if is_registry_group(group):
-        # Un groupe registre ne porte que SOURCES_NON_SCRAPPABLES.md : le titrer
-        # « fix(scrapers): adapt ... » ment sur la portee et la rattache aux PR
+        # Un groupe registre ne porte que registry/sources.jsonl et ses fiches :
+        # le titrer « fix(scrapers): adapt ... » ment sur la portee et le rattache aux PR
         # de code, donc un relecteur ne sait pas qu'il doit juger des preuves.
         exts = ", ".join(safe_ext(c.get("ext", "")) for c in group if c.get("ext"))
         scope = f" for {exts}" if exts else ""
@@ -259,24 +271,32 @@ def validate_group(group: list[dict]) -> list[tuple[str, str]]:
         if not paths:
             reasons.append((ext, "aucun fichier liste"))
         # Regle symetrique du prompt : REGISTRY_RECHECK est le seul type
-        # autorise a porter le registre, et le registre le seul fichier
-        # qu'il peut porter. Sans ce controle, un chemin `engine/` glisse dans
-        # l'item ferait passer du code .ts dans une PR « registre », et le
-        # verdict de site serait relu comme du code.
+        # autorise a porter le registre, et le registre + ses fiches de preuve
+        # sont les seuls fichiers qu'il peut porter. Sans ce controle, un chemin
+        # `engine/` glisse dans l'item ferait passer du code .ts dans une PR
+        # « registre », et le verdict de site serait relu comme du code.
         if kind == "REGISTRY_RECHECK":
-            off_registry = [p for p in paths if p != REGISTRY_FILE]
+            off_registry = [p for p in paths if not is_registry_path(p)]
             if off_registry:
                 reasons.append((
                     ext,
                     f"REGISTRY_RECHECK ne peut porter que {REGISTRY_FILE} "
+                    f"ou une fiche {REGISTRY_EVIDENCE_PREFIX}<lang>/<ext>.md "
                     f"(recu: {', '.join(off_registry)})",
                 ))
-        elif REGISTRY_FILE in paths:
-            reasons.append((
-                ext,
-                f"{kind} ne peut pas porter {REGISTRY_FILE} "
-                f"(seul REGISTRY_RECHECK le peut)",
-            ))
+            if REGISTRY_FILE not in paths:
+                reasons.append((
+                    ext,
+                    f"REGISTRY_RECHECK doit porter {REGISTRY_FILE}",
+                ))
+        else:
+            carried = [p for p in paths if is_registry_path(p)]
+            if carried:
+                reasons.append((
+                    ext,
+                    f"{kind} ne peut pas porter {', '.join(carried)} "
+                    f"(seul REGISTRY_RECHECK le peut)",
+                ))
     # Un verdict de site engage une decision durable: il ne doit jamais
     # partager une PR avec un scraper, sinon une relecture superficielle du
     # diff de scraper valide le verdict sans le voir.

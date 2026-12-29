@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import { classifyOrigin, classifyNetworkError, describeProbe } from './origin_diagnose';
 
 // Ces tests verrouillent des décisions qui figent des sites dans
-// SOURCES_NON_SCRAPPABLES.md. Chaque cas correspond à une réponse réellement
+// SOURCES_NON_SCRAPPABLES.md / registry/sources.jsonl. Chaque cas correspond à une réponse réellement
 // observée sur un site, donc les corps sont recopiés à l'identique plutôt
 // qu'inventés : c'est le détail (« error code: 1026 ») qui évite le faux verdict.
 

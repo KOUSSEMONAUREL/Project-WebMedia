@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Tests de la validation de handoff de keiyoushi_submit.
 
-L'invariant central: le registre (`SOURCES_NON_SCRAPPABLES.md`) est une
-decision durable de site, il voyage donc toujours seul dans sa propre PR.
+L'invariant central: le registre (`registry/sources.jsonl` et ses fiches
+evidence) est une decision durable de site, il voyage donc toujours seul dans sa propre PR.
 Ces tests verrouillent les deux moities de cette regle.
 
 Lancement: python3 -m unittest discover -s scrapers/webtoons/sync -p 'test_*.py'
@@ -67,10 +67,40 @@ class TestValidateGroup(unittest.TestCase):
         reasons = ks.validate_group(group)
         self.assertTrue(any("ne peut porter que" in r for _, r in reasons), reasons)
 
+    def test_registry_recheck_accepts_jsonl_and_evidence(self):
+        group = [change(ext="all/bookorbit", paths=[
+            REGISTRY,
+            "scrapers/webtoons/registry/evidence/all/bookorbit.md",
+        ])]
+        self.assertEqual(ks.validate_group(group), [])
+
+    def test_registry_recheck_requires_jsonl(self):
+        group = [change(ext="all/bookorbit", paths=[
+            "scrapers/webtoons/registry/evidence/all/bookorbit.md",
+        ])]
+        reasons = ks.validate_group(group)
+        self.assertTrue(any("doit porter" in r for _, r in reasons), reasons)
+
+    def test_registry_recheck_rejects_history(self):
+        group = [change(paths=[
+            REGISTRY,
+            "scrapers/webtoons/registry/history/SOURCES_NON_SCRAPPABLES-2026-12-29.md",
+        ])]
+        reasons = ks.validate_group(group)
+        self.assertTrue(any("ne peut porter que" in r for _, r in reasons), reasons)
+
     def test_build_may_not_carry_the_registry(self):
         # Le cas inverse du precedent: porter le registre depuis un BUILD
         # ferait relire un verdict de site comme un changement de moteur.
         group = [change(type="BUILD", paths=[REGISTRY])]
+        reasons = ks.validate_group(group)
+        self.assertTrue(any("seul REGISTRY_RECHECK" in r for _, r in reasons),
+                        reasons)
+
+    def test_build_may_not_carry_registry_evidence(self):
+        group = [change(type="BUILD", paths=[
+            "scrapers/webtoons/registry/evidence/all/bookorbit.md",
+        ])]
         reasons = ks.validate_group(group)
         self.assertTrue(any("seul REGISTRY_RECHECK" in r for _, r in reasons),
                         reasons)

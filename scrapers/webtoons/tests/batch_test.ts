@@ -104,7 +104,7 @@ async function main() {
   }
 
   // Récap : les ports vides ne sont plus interchangeables. « site mort » et
-  // « site bloqué » se corrigent dans SOURCES_NON_SCRAPPABLES.md ; « port à
+  // « site bloqué » se corrigent dans registry/sources.jsonl ; « port à
   // corriger » est le seul cas qui demande du travail de parsing.
   const empties = Object.values(results)
     .filter((r) => r.status === 'EMPTY' || r.status === 'EMPTY_DEAD');
@@ -119,7 +119,7 @@ async function main() {
     console.log(`  ${dead.length} site mort (port inutile)    : ${dead.map((r) => r.info.name).join(', ') || '-'}`);
     console.log(`  ${blocked.length} site bloqué (port inutile): ${blocked.map((r) => r.info.name).join(', ') || '-'}`);
     console.log(`  ${broken.length} port à corriger           : ${broken.map((r) => r.info.name).join(', ') || '-'}`);
-    console.log('  Cf scrapers/webtoons/SOURCES_NON_SCRAPPABLES.md pour les sites morts/bloqués.');
+    console.log('  Cf scrapers/webtoons/registry/sources.jsonl pour les sites morts/bloqués.');
   }
 }
 

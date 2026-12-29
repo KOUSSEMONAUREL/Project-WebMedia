@@ -41,7 +41,7 @@ AI_REVIEW_REQUIRED = os.environ.get(
 ).strip().lower() in ("1", "true", "yes", "on")
 SKIPPED_FILE = os.environ.get("SKIPPED_FILE", "/tmp/keiyoushi_skipped.json")
 REGISTRY_FILE = os.environ.get(
-    "REGISTRY_FILE", "scrapers/webtoons/SOURCES_NON_SCRAPPABLES.md"
+    "REGISTRY_FILE", "scrapers/webtoons/registry/sources.jsonl"
 )
 
 

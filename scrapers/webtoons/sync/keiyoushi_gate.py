@@ -22,7 +22,15 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
 TS_DIR = os.path.join(ROOT, "scrapers", "webtoons")
 TSC = os.path.join(TS_DIR, "node_modules", ".bin", "tsc")
 TSX = os.path.join(TS_DIR, "node_modules", ".bin", "tsx")
-REGISTRY = "scrapers/webtoons/SOURCES_NON_SCRAPPABLES.md"
+REGISTRY = "scrapers/webtoons/registry/sources.jsonl"
+REGISTRY_EVIDENCE_RE = re.compile(
+    r"^scrapers/webtoons/registry/evidence/[a-z]{2,3}/"
+    r"[A-Za-z0-9][A-Za-z0-9_.-]*\.md$"
+)
+REGISTRY_VERDICTS = ("IGNORE", "UNKNOWN", "BLOCKED", "BUILD", "RETIRE")
+REGISTRY_EXT_RE = re.compile(
+    r"^[a-z]{2,3}/[A-Za-z0-9][A-Za-z0-9_.-]*$"
+)
 DEFAULT_REVIEW_FILE = "/tmp/keiyoushi_review.json"
 DEFAULT_HANDOFF = "/tmp/keiyoushi_handoff.json"
 DEFAULT_PR_LIST = "/tmp/keiyoushi_prs.json"
@@ -142,11 +150,17 @@ def normalize_base_url(url):
     return f"{parsed.scheme}://{host}{path}"
 
 
+def is_registry_path(path):
+    if path == REGISTRY:
+        return True
+    return REGISTRY_EVIDENCE_RE.fullmatch(path) is not None
+
+
 def is_allowed_path(path):
     return bool(
         DEFINITION_RE.match(path)
         or ENGINE_RE.match(path)
-        or path == REGISTRY
+        or is_registry_path(path)
     )
 
 
@@ -189,7 +203,7 @@ def evaluate_scope(files, matched_changes):
     bad = [path for path in paths if not is_allowed_path(path)]
     if bad:
         reasons.append("forbidden paths: " + ", ".join(bad))
-    registry_paths = [path for path in paths if path == REGISTRY]
+    registry_paths = [path for path in paths if is_registry_path(path)]
     if registry_paths and len(registry_paths) != len(paths):
         reasons.append("registry PR mixes registry and code paths")
     if matched_changes:
@@ -507,26 +521,114 @@ def classify_live(result):
     return "FAIL", f"live error: {result.get('error') or status}"
 
 
+def _parse_legacy_row(line):
+    stripped = line.strip()
+    if not stripped.startswith("|") or "`" not in stripped:
+        return None
+    cells = [
+        cell.strip().replace("\\|", "|")
+        for cell in re.split(r"(?<!\\)\|", stripped.strip("|"))
+    ]
+    if len(cells) < 5:
+        return None
+    return {
+        "format": "legacy",
+        "ext": cells[0].strip("` "),
+        "domain": cells[1].strip("` "),
+        "verdict": _normalize_registry_verdict(cells[2]),
+        "evidence": cells[3].strip(),
+        "revival": cells[4].strip(),
+        "evidence_path": None,
+        "raw_data": None,
+        "errors": [],
+    }
+
+
+def _normalize_registry_verdict(value):
+    normalized = str(value or "").strip().strip("`*_ ").upper()
+    for accent, plain in (("É", "E"), ("È", "E"), ("Ê", "E")):
+        normalized = normalized.replace(accent, plain)
+    for token in (
+        "IGNORE", "UNKNOWN", "BLOCKED", "BUILD", "RETIRE",
+        "ADAPT", "REMOVE", "FIX",
+    ):
+        if normalized.startswith(token):
+            return token
+    return normalized
+
+
+def _parse_json_registry_line(stripped):
+    try:
+        data = json.loads(stripped)
+    except (TypeError, ValueError) as exc:
+        return {
+            "format": "json",
+            "ext": "",
+            "domain": "",
+            "verdict": "",
+            "evidence": "",
+            "revival": "",
+            "evidence_path": None,
+            "raw_data": None,
+            "errors": [f"invalid JSON: {exc}"],
+        }
+    if not isinstance(data, dict):
+        return {
+            "format": "json",
+            "ext": "",
+            "domain": "",
+            "verdict": "",
+            "evidence": "",
+            "revival": "",
+            "evidence_path": None,
+            "raw_data": None,
+            "errors": ["registry line is not a JSON object"],
+        }
+    return {
+        "format": "json",
+        "ext": str(data.get("ext") or "").strip(),
+        "domain": str(data.get("baseUrl") or "").strip(),
+        "verdict": _normalize_registry_verdict(data.get("verdict")),
+        "evidence": str(data.get("summary") or "").strip(),
+        "revival": str(data.get("revival") or "").strip(),
+        "evidence_path": data.get("evidence"),
+        "raw_data": data,
+        "errors": [],
+    }
+
+
 def parse_registry_rows(lines):
-    rows = []
+    """Parse JSONL entries and legacy markdown table rows.
+
+    JSONL is the canonical format. Legacy markdown rows stay accepted so a
+    historical diff (or a test fixture) can still be evaluated without
+    weakening the JSONL schema checks.
+    """
+    entries = []
     for line in lines:
         stripped = line.strip()
-        if not stripped.startswith("|") or "`" not in stripped:
+        if not stripped:
             continue
-        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
-        if len(cells) >= 5:
-            rows.append(cells)
-    return rows
+        if stripped.startswith("{"):
+            entries.append(_parse_json_registry_line(stripped))
+            continue
+        legacy = _parse_legacy_row(stripped)
+        if legacy is not None:
+            entries.append(legacy)
+    return entries
 
 
 def parse_ported_rows(lines):
-    """Rows from the cycle tables that document a live port (any column count)."""
+    """Rows from legacy cycle tables that document a live port."""
     ports = {}
     for line in lines:
         stripped = line.strip()
         if not stripped.startswith("|") or "`" not in stripped:
             continue
-        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        cells = [
+            cell.strip().replace("\\|", "|")
+            for cell in re.split(r"(?<!\\)\|", stripped.strip("|"))
+        ]
         if len(cells) < 4:
             continue
         ext = cells[0].strip("` ")
@@ -536,28 +638,75 @@ def parse_ported_rows(lines):
     return ports
 
 
+def _registry_entry_errors(entry):
+    errors = list(entry.get("errors") or [])
+    if entry.get("format") != "json":
+        return errors
+    ext = entry.get("ext") or ""
+    data = entry.get("raw_data") or {}
+    for field in ("ext", "baseUrl", "verdict", "summary", "revival", "evidence"):
+        if field in data and not isinstance(data.get(field), str):
+            errors.append(f"{ext or '<json>'}: {field} must be a string")
+    if not REGISTRY_EXT_RE.fullmatch(ext):
+        errors.append(f"{ext or '<json>'}: invalid ext field")
+    if not entry.get("domain"):
+        errors.append(f"{ext or '<json>'}: missing baseUrl")
+    evidence_path = entry.get("evidence_path")
+    expected_path = (
+        f"scrapers/webtoons/registry/evidence/{ext}.md"
+        if REGISTRY_EXT_RE.fullmatch(ext) else None
+    )
+    if not isinstance(evidence_path, str) or not evidence_path:
+        errors.append(f"{ext or '<json>'}: missing evidence path")
+    elif expected_path and evidence_path != expected_path:
+        errors.append(f"{ext}: evidence path must be {expected_path}")
+    if not entry.get("evidence") or entry.get("evidence", "").strip().lower() in ("-", "n/a"):
+        errors.append(f"{ext or '<json>'}: missing evidence")
+    if not entry.get("revival"):
+        errors.append(f"{ext or '<json>'}: missing revival condition")
+    if "updated" in data:
+        updated = data.get("updated")
+        if not isinstance(updated, str) or not re.fullmatch(r"20\d\d-\d\d-\d\d", updated):
+            errors.append(f"{ext}: invalid updated field")
+    if "issue" in data:
+        issue = data.get("issue")
+        if type(issue) is not int or issue <= 0:
+            errors.append(f"{ext}: invalid issue field")
+    return errors
+
+
 def evaluate_registry(added, removed, upstream_sha=None):
     added_rows = parse_registry_rows(added)
     removed_rows = parse_registry_rows(removed)
     if not added_rows and not removed_rows:
         return "FAIL", "no registry row found in diff", None
     ported = parse_ported_rows(added)
-    added_exts = {cells[0].strip("` ") for cells in added_rows}
+    added_exts = {entry.get("ext", "") for entry in added_rows if entry.get("ext")}
     reasons = []
     probes = []
-    for cells in added_rows:
-        ext = cells[0].strip("` ")
-        domain = cells[1].strip("` ")
-        verdict = cells[2].strip("` ").upper()
-        evidence = cells[3].strip()
-        revival = cells[4].strip()
-        if verdict not in VERDICTS and verdict not in RETIRED_VERDICTS:
+    for entry in added_rows:
+        if entry.get("errors"):
+            for error in entry["errors"]:
+                if error.startswith("invalid JSON") or error.startswith("registry line"):
+                    reasons.append(error)
+        ext = entry.get("ext") or "<json>"
+        domain = entry.get("domain") or ""
+        verdict = entry.get("verdict") or ""
+        evidence = entry.get("evidence") or ""
+        revival = entry.get("revival") or ""
+        for error in _registry_entry_errors(entry):
+            if error not in reasons:
+                reasons.append(error)
+        if entry.get("format") == "json" and verdict not in REGISTRY_VERDICTS:
             reasons.append(f"{ext}: unknown verdict {verdict!r}")
-        if not evidence or evidence in ("-", "n/a"):
-            reasons.append(f"{ext}: missing evidence")
-        if not revival:
-            reasons.append(f"{ext}: missing revival condition")
-        elif revival.lower() in ("n/a", "-") and verdict not in RETIRED_VERDICTS:
+        elif entry.get("format") != "json" and verdict not in VERDICTS and verdict not in RETIRED_VERDICTS:
+            reasons.append(f"{ext}: unknown verdict {verdict!r}")
+        if entry.get("format") != "json":
+            if not evidence or evidence.lower() in ("-", "n/a"):
+                reasons.append(f"{ext}: missing evidence")
+            if not revival:
+                reasons.append(f"{ext}: missing revival condition")
+        if revival and revival.lower() in ("n/a", "-") and verdict not in RETIRED_VERDICTS:
             reasons.append(f"{ext}: revival condition is {revival!r}")
         host = domain.split("+")[0].strip().strip("` ")
         if host:
@@ -582,16 +731,18 @@ def evaluate_registry(added, removed, upstream_sha=None):
                             f"{str(upstream_sha)[:12]}")
                 if not upstream_removed:
                     reasons.append(f"{ext}: probe inconclusive ({probe})")
-    for cells in removed_rows:
-        ext = cells[0].strip("` ")
-        domain = cells[1].strip("` ")
+    for entry in removed_rows:
+        if entry.get("errors"):
+            continue
+        ext = entry.get("ext") or ""
+        domain = entry.get("domain") or ""
         host = domain.split("+")[0].strip().strip("` ")
         if ext in added_exts:
             continue
         mentioned = any(
-            ext in line or host in line
+            ext in line or (host and host in line)
             for line in added
-            if line.strip() and not line.strip().startswith("|")
+            if line.strip() and not line.strip().startswith(("|", "{"))
         )
         if not mentioned:
             reasons.append(f"{ext}: removal not documented in added prose")
