@@ -62,7 +62,7 @@ class EntryCoverageTest(unittest.TestCase):
     def test_issue_entry_exts_reads_every_status(self):
         self.assertEqual(
             policy.issue_entry_exts(self.ISSUE),
-            ["foo", "bar", "baz", "qux"],
+            ["all/foo", "en/bar", "all/baz", "fr/qux"],
         )
 
     def test_summary_entry_exts_reads_table_cells_only(self):
@@ -73,24 +73,75 @@ class EntryCoverageTest(unittest.TestCase):
 
 Voir https://example.com/all/ignored et definitions/webtoons/all/nope.ts
 """
-        self.assertEqual(policy.summary_entry_exts(summary), ["foo", "bar"])
+        self.assertEqual(
+            policy.summary_entry_exts(summary), ["all/foo", "en/bar"]
+        )
 
     def test_uncovered_entries_returns_missing_exts_in_issue_order(self):
         summary = "| all/foo | CRITIQUE | ADAPT |\n| fr/qux | BUILD | BUILD |\n"
         self.assertEqual(
             policy.uncovered_entries(self.ISSUE, summary),
-            ["bar", "baz"],
+            ["en/bar", "all/baz"],
         )
 
     def test_uncovered_entries_empty_when_all_documented(self):
         summary = "\n".join(
-            f"| all/{ext} | CRITIQUE | ADAPT |"
-            for ext in ("foo", "bar", "baz", "qux")
+            f"| {ext} | CRITIQUE | ADAPT |"
+            for ext in ("all/foo", "en/bar", "all/baz", "fr/qux")
         )
         self.assertEqual(policy.uncovered_entries(self.ISSUE, summary), [])
 
     def test_uncovered_entries_without_issue_entries_is_empty(self):
         self.assertEqual(policy.uncovered_entries("", "| all/foo | OK |"), [])
+
+    def test_issue_document_includes_delta_comments_only(self):
+        comments = [
+            {"body": "## Changements upstream keiyoushi (28/12/2026)\n"
+                     "| :large_green_circle: NOUVEAU | en/new | x |\n"},
+            {"body": "## PRs mergees (squash)\n| en/old | ... |"},
+            {"body": "## Changements upstream keiyoushi (29/12/2026)\n"
+                     "| :large_green_circle: NOUVEAU | fr/new2 | y |\n"},
+        ]
+        document = policy.issue_document(self.ISSUE, comments)
+        self.assertEqual(
+            policy.issue_entry_exts(document),
+            ["all/foo", "en/bar", "all/baz", "fr/qux", "en/new", "fr/new2"],
+        )
+
+    def test_summary_row_verdicts_keeps_full_ids_and_ignores_statuses(self):
+        summary = """| Extension | Statut | Verdict | Justification |
+|---|---|---|---|
+| `all/foo` | :red_circle: CRITIQUE | NO_IMPACT | interne |
+| en/bar | NOUVEAU | IGNORE | pas de catalogue |
+| fr/baz | BUILD | UNKNOWN | challenge |
+"""
+        self.assertEqual(
+            policy.summary_row_verdicts(summary),
+            {"all/foo": "NO_IMPACT", "en/bar": "IGNORE", "fr/baz": "UNKNOWN"},
+        )
+
+    def test_unresolved_close_entries_requires_registry_for_ignore(self):
+        summary = """| `all/foo` | NOUVEAU | IGNORE | pas de catalogue |
+| `en/bar` | CRITIQUE | NO_IMPACT | interne |
+| `fr/baz` | NOUVEAU | UNKNOWN | challenge |
+| `all/qux` | NOUVEAU | IGNORE | deja registre |
+"""
+        registry = "| Extension | Verdict |\n|---|---|\n| `all/qux` | IGNORE |\n"
+        self.assertEqual(
+            policy.unresolved_close_entries(summary, registry, []),
+            ["all/foo (IGNORE sans registre)", "fr/baz (UNKNOWN)"],
+        )
+
+    def test_unresolved_close_entries_accepts_ignore_with_registry_pr(self):
+        summary = "| `all/foo` | NOUVEAU | IGNORE | pas de catalogue |\n"
+        changes = [{
+            "ext": "all/foo",
+            "type": "REGISTRY_RECHECK",
+            "paths": ["scrapers/webtoons/SOURCES_NON_SCRAPPABLES.md"],
+        }]
+        self.assertEqual(
+            policy.unresolved_close_entries(summary, "", changes), []
+        )
 
 
 class EffectiveReviewTest(unittest.TestCase):

@@ -40,6 +40,9 @@ AI_REVIEW_REQUIRED = os.environ.get(
     "AI_REVIEW_REQUIRED", ""
 ).strip().lower() in ("1", "true", "yes", "on")
 SKIPPED_FILE = os.environ.get("SKIPPED_FILE", "/tmp/keiyoushi_skipped.json")
+REGISTRY_FILE = os.environ.get(
+    "REGISTRY_FILE", "scrapers/webtoons/SOURCES_NON_SCRAPPABLES.md"
+)
 
 
 def skipped_changes() -> list[str]:
@@ -205,12 +208,28 @@ def summary_from_handoff() -> str:
         return ""
 
 
-def issue_body() -> str:
+def issue_document() -> str:
     result = run_raw(
         "gh", "issue", "view", str(ISSUE), "--repo", REPO,
-        "--json", "body", "-q", ".body",
+        "--json", "body,comments",
     )
-    return result.stdout.strip() if result.returncode == 0 else ""
+    if result.returncode != 0:
+        return ""
+    try:
+        data = json.loads(result.stdout)
+    except ValueError:
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    return policy.issue_document(data.get("body"), data.get("comments"))
+
+
+def read_registry() -> str:
+    try:
+        with open(REGISTRY_FILE, encoding="utf-8") as handle:
+            return handle.read()
+    except OSError:
+        return ""
 
 
 def cycle_is_complete(pr_list, merged, changes, noops, skipped) -> bool:
@@ -241,8 +260,9 @@ def main() -> None:
     )
     coverage_note = ""
     coverage_deferred: list[str] = []
+    coverage_unresolved: list[str] = []
     if close:
-        body = issue_body()
+        body = issue_document()
         if not body:
             close = False
             coverage_note = (
@@ -251,12 +271,24 @@ def main() -> None:
             )
         else:
             coverage_deferred = policy.uncovered_entries(body, summary)
-            if coverage_deferred:
+            coverage_unresolved = policy.unresolved_close_entries(
+                summary, read_registry(), changes
+            )
+            if coverage_deferred or coverage_unresolved:
                 close = False
-                coverage_note = (
-                    f"close=true refuse: {len(coverage_deferred)} entree(s) "
-                    "de l'issue ne figurent pas dans la synthese du handoff."
-                )
+                notes = []
+                if coverage_deferred:
+                    notes.append(
+                        f"{len(coverage_deferred)} entree(s) de l'issue "
+                        "(body et commentaires de delta) ne figurent pas dans "
+                        "la synthese du handoff"
+                    )
+                if coverage_unresolved:
+                    notes.append(
+                        f"{len(coverage_unresolved)} verdict(s) non resolu(s) "
+                        "(UNKNOWN ou IGNORE sans registre)"
+                    )
+                coverage_note = "close=true refuse: " + "; ".join(notes) + "."
 
     try:
         pr_list = json.load(open(PR_LIST_FILE, encoding="utf-8"))
@@ -416,11 +448,19 @@ def main() -> None:
         parts.append(coverage_note)
         if coverage_deferred:
             parts.extend(
-                f"- [ ] all/{ext}" for ext in coverage_deferred[:100]
+                f"- [ ] {ext}" for ext in coverage_deferred[:100]
             )
             if len(coverage_deferred) > 100:
                 parts.append(
                     f"- ... et {len(coverage_deferred) - 100} autre(s)"
+                )
+        if coverage_unresolved:
+            parts.extend(
+                f"- [ ] {entry}" for entry in coverage_unresolved[:100]
+            )
+            if len(coverage_unresolved) > 100:
+                parts.append(
+                    f"- ... et {len(coverage_unresolved) - 100} autre(s)"
                 )
         parts.append("")
     if merged:

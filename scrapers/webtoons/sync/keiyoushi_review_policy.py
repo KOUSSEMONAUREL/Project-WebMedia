@@ -31,7 +31,11 @@ def load_json(path):
 ENTRY_STATUSES = (
     "CRITIQUE", "NOUVEAU", "SUPPRIME", "INFORMATIF", "BUILD",
 )
-EXT_CELL_RE = re.compile(r"^[a-z]{2,3}/([A-Za-z0-9][A-Za-z0-9_.-]*)$")
+SUMMARY_VERDICTS = (
+    "BUILD", "ADAPT", "NO_IMPACT", "IGNORE", "KEEP", "DEJA_TRAITE",
+    "REMOVE", "REGISTRY_RECHECK", "UNKNOWN",
+)
+EXT_CELL_RE = re.compile(r"^([a-z]{2,3}/[A-Za-z0-9][A-Za-z0-9_.-]*)$")
 
 
 def _table_cells(line):
@@ -47,8 +51,28 @@ def _ext_name(cell):
     return match.group(1) if match else None
 
 
+def issue_document(issue_body, comments):
+    """Texte de l'issue + commentaires de delta upstream uniquement.
+
+    Les commentaires de synthese ou de cloture ne sont pas des sources
+    d'entrees: seuls le body initial et les commentaires commencant par le
+    titre produit par le moniteur contiennent un tableau de changements.
+    """
+    parts = [issue_body] if isinstance(issue_body, str) else []
+    if isinstance(comments, list):
+        for comment in comments:
+            if not isinstance(comment, dict):
+                continue
+            body = comment.get("body")
+            if isinstance(body, str) and body.startswith(
+                "## Changements upstream keiyoushi"
+            ):
+                parts.append(body)
+    return "\n\n".join(parts)
+
+
 def issue_entry_exts(issue_body):
-    """Extensions listees dans le tableau de l'issue, dans l'ordre."""
+    """Extensions listees dans les tableaux de l'issue, dans l'ordre."""
     if not isinstance(issue_body, str):
         return []
     exts = []
@@ -63,6 +87,43 @@ def issue_entry_exts(issue_body):
         if ext and ext not in exts:
             exts.append(ext)
     return exts
+
+
+def summary_row_verdicts(summary_md):
+    """Association extension -> verdict lue dans le tableau de synthese."""
+    if not isinstance(summary_md, str):
+        return {}
+    verdicts = {}
+    for line in summary_md.splitlines():
+        cells = _table_cells(line)
+        if len(cells) < 2:
+            continue
+        ext = None
+        ext_index = None
+        for index, cell in enumerate(cells):
+            candidate = _ext_name(cell)
+            if candidate:
+                ext = candidate
+                ext_index = index
+                break
+        if not ext:
+            continue
+        other_cells = [
+            cell for index, cell in enumerate(cells) if index != ext_index
+        ]
+        if other_cells:
+            first = other_cells[0].strip().strip("`*_ ").upper()
+            if first in ENTRY_STATUSES:
+                other_cells = other_cells[1:]
+        verdict = None
+        for cell in other_cells:
+            token = cell.strip().strip("`*_ ").upper()
+            if token in SUMMARY_VERDICTS:
+                verdict = token
+                break
+        if verdict:
+            verdicts.setdefault(ext, verdict)
+    return verdicts
 
 
 def summary_entry_exts(summary_md):
@@ -83,6 +144,56 @@ def uncovered_entries(issue_body, summary_md):
     issued = issue_entry_exts(issue_body)
     documented = set(summary_entry_exts(summary_md))
     return [ext for ext in issued if ext not in documented]
+
+
+def registry_ignored_exts(registry_md):
+    """Extensions du registre portant effectivement un verdict IGNORE."""
+    if not isinstance(registry_md, str):
+        return set()
+    exts = set()
+    for line in registry_md.splitlines():
+        cells = _table_cells(line)
+        if len(cells) < 2:
+            continue
+        ext = _ext_name(cells[0])
+        if not ext:
+            continue
+        tokens = [
+            cell.strip().strip("`*_ ").upper() for cell in cells[1:]
+        ]
+        if "IGNORE" in tokens:
+            exts.add(ext)
+    return exts
+
+
+def _registry_covered(ext, registry_md, changes):
+    if ext in registry_ignored_exts(registry_md):
+        return True
+    if not isinstance(changes, list):
+        return False
+    return any(
+        isinstance(change, dict)
+        and str(change.get("ext") or "") == ext
+        and any(
+            str(path).endswith("SOURCES_NON_SCRAPPABLES.md")
+            for path in (change.get("paths") or [])
+        )
+        for change in changes
+    )
+
+
+def unresolved_close_entries(summary_md, registry_md, changes):
+    """Entrees empechant une cloture honnete: UNKNOWN ou IGNORE non registre."""
+    verdicts = summary_row_verdicts(summary_md)
+    unresolved = []
+    for ext, verdict in verdicts.items():
+        if verdict == "UNKNOWN":
+            unresolved.append(f"{ext} (UNKNOWN)")
+        elif verdict == "IGNORE" and not _registry_covered(
+            ext, registry_md, changes
+        ):
+            unresolved.append(f"{ext} (IGNORE sans registre)")
+    return unresolved
 
 
 def _is_int(value):

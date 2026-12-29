@@ -31,7 +31,11 @@ class TestVerifyNoops(unittest.TestCase):
         self.prs = os.path.join(self.tmp.name, "prs.json")
         self.skipped = os.path.join(self.tmp.name, "skipped.json")
         self.issue_body = "| CRITIQUE | all/webtoons | test |\n"
+        self.comments = []
         self.summary = "| all/webtoons | CRITIQUE | NO_IMPACT | filtre |\n"
+        self.registry = os.path.join(self.tmp.name, "registry.md")
+        with open(self.registry, "w", encoding="utf-8") as handle:
+            handle.write("| Extension | Verdict |\n|---|---|\n")
         self._write(self.prs, [])
         self._write(self.skipped, {"skipped": [], "noops": []})
 
@@ -46,14 +50,18 @@ class TestVerifyNoops(unittest.TestCase):
                 field = args[args.index("--json") + 1]
                 if field == "state":
                     return cp(state + "\n")
-                if field == "body":
-                    return cp(self.issue_body)
+                if field == "body,comments":
+                    return cp(json.dumps({
+                        "body": self.issue_body,
+                        "comments": self.comments,
+                    }))
             return cp("", 1)
 
         with mock.patch.object(kv, "ISSUE", "698"), \
                 mock.patch.object(kv, "HANDOFF", self.handoff), \
                 mock.patch.object(kv, "PR_LIST_FILE", self.prs), \
                 mock.patch.object(kv, "SKIPPED_FILE", self.skipped), \
+                mock.patch.object(kv, "REGISTRY_FILE", self.registry), \
                 mock.patch.object(kv, "gh", side_effect=fake_gh), \
                 mock.patch.object(kv, "comment_issue") as comment:
             kv.main()
@@ -86,6 +94,81 @@ class TestVerifyNoops(unittest.TestCase):
         })
         with self.assertRaises(SystemExit) as raised:
             self._run("OPEN")
+        self.assertEqual(raised.exception.code, 1)
+
+    def test_close_true_rejects_uncovered_delta_comment_entry(self):
+        self.comments = [{
+            "body": "## Changements upstream keiyoushi (29/12/2026)\n"
+                    "| :large_green_circle: NOUVEAU | en/delta | x |\n",
+        }]
+        self._write(self.handoff, {
+            "issue": 698,
+            "close": True,
+            "summary_md": self.summary,
+            "changes": [],
+        })
+        self._write(self.skipped, {
+            "skipped": [],
+            "noops": [{"ext": "webtoons", "reason": "NO_IMPACT"}],
+        })
+        with self.assertRaises(SystemExit) as raised:
+            self._run("CLOSED")
+        self.assertEqual(raised.exception.code, 1)
+
+    def test_close_true_accepts_covered_delta_comment_entry(self):
+        self.comments = [{
+            "body": "## Changements upstream keiyoushi (29/12/2026)\n"
+                    "| :large_green_circle: NOUVEAU | en/delta | x |\n",
+        }]
+        self.summary = (
+            self.summary + "| en/delta | NOUVEAU | NO_IMPACT | interne |\n"
+        )
+        self._write(self.handoff, {
+            "issue": 698,
+            "close": True,
+            "summary_md": self.summary,
+            "changes": [],
+        })
+        self._write(self.skipped, {
+            "skipped": [],
+            "noops": [
+                {"ext": "webtoons", "reason": "NO_IMPACT"},
+                {"ext": "delta", "reason": "NO_IMPACT"},
+            ],
+        })
+        comment = self._run("CLOSED")
+        comment.assert_not_called()
+
+    def test_close_true_rejects_ignore_missing_from_registry(self):
+        self.summary = "| all/webtoons | CRITIQUE | IGNORE | bloque |\n"
+        self._write(self.handoff, {
+            "issue": 698,
+            "close": True,
+            "summary_md": self.summary,
+            "changes": [],
+        })
+        self._write(self.skipped, {
+            "skipped": [],
+            "noops": [{"ext": "webtoons", "reason": "IGNORE"}],
+        })
+        with self.assertRaises(SystemExit) as raised:
+            self._run("CLOSED")
+        self.assertEqual(raised.exception.code, 1)
+
+    def test_close_true_rejects_unknown_verdict(self):
+        self.summary = "| all/webtoons | CRITIQUE | UNKNOWN | challenge |\n"
+        self._write(self.handoff, {
+            "issue": 698,
+            "close": True,
+            "summary_md": self.summary,
+            "changes": [],
+        })
+        self._write(self.skipped, {
+            "skipped": [],
+            "noops": [{"ext": "webtoons", "reason": "UNKNOWN"}],
+        })
+        with self.assertRaises(SystemExit) as raised:
+            self._run("CLOSED")
         self.assertEqual(raised.exception.code, 1)
 
     def test_claimed_change_without_pr_still_fails(self):

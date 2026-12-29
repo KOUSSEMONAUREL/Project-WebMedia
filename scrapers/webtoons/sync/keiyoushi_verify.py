@@ -40,6 +40,9 @@ AI_REVIEW_REQUIRED = os.environ.get(
     "AI_REVIEW_REQUIRED", ""
 ).strip().lower() in ("1", "true", "yes", "on")
 SKIPPED_FILE = os.environ.get("SKIPPED_FILE", "/tmp/keiyoushi_skipped.json")
+REGISTRY_FILE = os.environ.get(
+    "REGISTRY_FILE", "scrapers/webtoons/SOURCES_NON_SCRAPPABLES.md"
+)
 
 
 def skipped_changes() -> list[str]:
@@ -107,6 +110,32 @@ def summary_from_handoff(handoff) -> str:
     return str(handoff.get("summary_md", ""))
 
 
+def read_registry() -> str:
+    try:
+        with open(REGISTRY_FILE, encoding="utf-8") as handle:
+            return handle.read()
+    except OSError:
+        return ""
+
+
+def issue_document() -> tuple[str, str]:
+    result = gh("issue", "view", ISSUE, "--json", "body,comments")
+    if result.returncode != 0:
+        return "", (
+            result.stderr.strip()
+            or f"gh issue view a echoue (code {result.returncode})"
+        )
+    try:
+        data = json.loads(result.stdout)
+    except ValueError as exc:
+        return "", f"JSON invalide: {exc}"
+    if not isinstance(data, dict):
+        return "", "reponse JSON non-objet"
+    return policy.issue_document(
+        data.get("body"), data.get("comments")
+    ), ""
+
+
 def main() -> None:
     if not ISSUE:
         print("Aucune issue, rien a verifier.")
@@ -146,24 +175,34 @@ def main() -> None:
         )
     else:
         if close:
-            issue_view = gh(
-                "issue", "view", ISSUE, "--json", "body", "-q", ".body"
-            )
-            if issue_view.returncode != 0:
+            issue_text, issue_error = issue_document()
+            if issue_error:
                 problems.append(
                     "close=true mais l'issue est illisible: impossible de "
-                    "prouver que toutes ses entrees sont couvertes."
+                    "prouver que toutes ses entrees sont couvertes "
+                    f"({issue_error})."
                 )
             else:
+                summary_md = summary_from_handoff(handoff)
                 uncovered = policy.uncovered_entries(
-                    issue_view.stdout, summary_from_handoff(handoff)
+                    issue_text, summary_md
                 )
                 if uncovered:
                     problems.append(
                         f"close=true mais {len(uncovered)} entree(s) de "
-                        "l'issue ne figurent pas dans la synthese du handoff: "
-                        + ", ".join(f"all/{ext}" for ext in uncovered[:20])
+                        "l'issue (body et commentaires de delta) ne figurent "
+                        "pas dans la synthese du handoff: "
+                        + ", ".join(uncovered[:20])
                         + (" ..." if len(uncovered) > 20 else "")
+                    )
+                unresolved = policy.unresolved_close_entries(
+                    summary_md, read_registry(), handoff.get("changes")
+                )
+                if unresolved:
+                    problems.append(
+                        "close=true avec des verdicts non resolus: "
+                        + ", ".join(unresolved[:20])
+                        + (" ..." if len(unresolved) > 20 else "")
                     )
 
         pr_list = load_json(PR_LIST_FILE) or []
