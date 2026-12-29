@@ -1,7 +1,7 @@
 # en/manhwaread
 
 - Fichier canonique : `scrapers/webtoons/registry/sources.jsonl`
-- Verdict courant : `UNKNOWN`
+- Verdict courant : `BLOCKED`
 - Domaine upstream : `manhwaread.com`
 - Derniere revision : `2026-12-29`
 - Issue : `#830`
@@ -9,11 +9,11 @@
 
 ## Decision courante
 
-**Resume** : GET https://manhwaread.com/api/manga?page=1 → 403, 5 050 o, <title>Just a moment...</title>, cf-mitigated: challenge, server: cloudflare. LIVE_UNVERIFIED: CI challenge
+**Resume** : GET https://manhwaread.com/api/manga?page=1 → 403, 5 086 o, <title>Just a moment...</title>, cf-mitigated: challenge, server: cloudflare ; challenge Cloudflare persistant en CI et localement. Anti-bot standard, pas site mort. LOCAL_RECHECK: 403 Cloudflare
 
-**Preuve complete** : `GET https://manhwaread.com/api/manga?page=1` → **403**, **5 050 o**, `<title>Just a moment...</title>`, `cf-mitigated: challenge`, `server: cloudflare`. `LIVE_UNVERIFIED: CI challenge`
+**Preuve complete** : `GET https://manhwaread.com/api/manga?page=1` → **403**, **5 086 o**, `<title>Just a moment...</title>`, `cf-mitigated: challenge`, `server: cloudflare`. Challenge Cloudflare persistant en CI et localement ; aucun JSON rendu. `LOCAL_RECHECK: 403 Cloudflare`, `LIVE_UNVERIFIED: CI challenge`
 
-**Condition de revivification** : L'API ou le catalogue répond sans challenge Cloudflare depuis la CI
+**Condition de revivification** : L'API ou le catalogue répondent sans challenge Cloudflare depuis la CI
 
 ## Historique des detections
 

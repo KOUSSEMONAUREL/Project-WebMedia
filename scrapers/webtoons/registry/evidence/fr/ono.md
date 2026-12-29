@@ -1,7 +1,7 @@
 # fr/ono
 
 - Fichier canonique : `scrapers/webtoons/registry/sources.jsonl`
-- Verdict courant : `UNKNOWN`
+- Verdict courant : `BLOCKED`
 - Domaine upstream : `www.ono.live`
 - Derniere revision : `2026-12-29`
 - Issue : `#830`
@@ -9,9 +9,9 @@
 
 ## Decision courante
 
-**Resume** : Rebond du 2026-12-29 en IPv4, UA Chrome : POST https://ws.ono.live/graphql et GET https://www.ono.live/webtoon/abysses → 202, 0 o, x-amzn-waf-action: challenge, server: CloudFront, x-amz-cf-pop: SEA73-P2. L'ancien verdict RETIRÉ du…
+**Resume** : POST https://ws.ono.live/graphql et GET https://www.ono.live/webtoon/abysses → 202, 0 o, x-amzn-waf-action: challenge, server: CloudFront. Le RETIRÉ du 2026-12-07 est masqué par un challenge AWS WAF actuel, pas par une impossibilité du site. LOCAL_RECHECK: AWS WAF
 
-**Preuve complete** : Rebond du **2026-12-29** en IPv4, UA Chrome : `POST https://ws.ono.live/graphql` et `GET https://www.ono.live/webtoon/abysses` → **202**, **0 o**, `x-amzn-waf-action: challenge`, `server: CloudFront`, `x-amz-cf-pop: SEA73-P2`. L'ancien verdict `RETIRÉ` du 2026-12-07 (GraphQL public 200) est masqué par le challenge WAF, pas par une impossibilité du site. `LIVE_UNVERIFIED: AWS WAF`, `LOCAL_RECHECK: hors CI`
+**Preuve complete** : Rebond local du **2026-12-29** en IPv4, UA Chrome : `POST https://ws.ono.live/graphql` et `GET https://www.ono.live/webtoon/abysses` → **202**, **0 o**, `x-amzn-waf-action: challenge`, `server: CloudFront`, `x-amz-cf-pop: SEA73-P2`. L'ancien verdict `RETIRÉ` du 2026-12-07 (GraphQL public 200) est masqué par le challenge WAF, pas par une impossibilité du site. `LOCAL_RECHECK: AWS WAF`, `LIVE_UNVERIFIED: CI challenge`
 
 **Condition de revivification** : GraphQL et RSC répondent en 200 JSON/HTML sans challenge AWS WAF depuis la CI
 

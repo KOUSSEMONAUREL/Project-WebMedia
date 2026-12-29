@@ -1,7 +1,7 @@
 # en/omoi
 
 - Fichier canonique : `scrapers/webtoons/registry/sources.jsonl`
-- Verdict courant : `UNKNOWN`
+- Verdict courant : `RETIRE`
 - Domaine upstream : `www.omoi.com`
 - Derniere revision : `2026-12-29`
 - Issue : `#830`
@@ -9,11 +9,11 @@
 
 ## Decision courante
 
-**Resume** : GET https://production.api.azuki.co/chapters/<uuid>/pages/v1 avec azuki-organization-key → 451, 25 o, content-type: application/json, {"code":"GEO_RESTRICTED"}. Le catalogue et la liste des chapitres répondent 200
+**Resume** : Doublon permanent de en/azuki.ts : même backend production.api.azuki.co et même organisation. Le port en/omoi.ts a été retiré au commit 483f0a2 après refus de la PR #474 ; l'API pages répond 451 GEO_RESTRICTED.
 
-**Preuve complete** : `GET https://production.api.azuki.co/chapters/<uuid>/pages/v1` avec `azuki-organization-key` → **451**, **25 o**, `content-type: application/json`, `{"code":"GEO_RESTRICTED"}`. Le catalogue et la liste des chapitres répondent **200**
+**Preuve complete** : `en/azuki.ts` utilise déjà `name = 'Omoi'` et `baseUrl = 'https://www.omoi.com'` ; même backend `production.api.azuki.co` et même organisation. Le port `en/omoi.ts` a été retiré au commit `483f0a2` après refus de la PR `#474`. L'API pages répond **451** `GEO_RESTRICTED`. Le domaine répond en HTTP simple (`NON`), mais la source reste un doublon permanent.
 
-**Condition de revivification** : L'API des pages répond 200 depuis la CI
+**Condition de revivification** : n/a, doublon permanent de en/azuki.ts (même backend Omoi/Azuki)
 
 ## Historique des detections
 
