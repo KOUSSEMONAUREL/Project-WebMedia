@@ -27,3 +27,8 @@
 
 - `GET /`, `/manga/`, `/series`, `/genre/all` → **403**, corps `403 Forbidden`, `server: cloudflare` (classement sonde `OUI (Cloudflare, HTTP 403)`) ; challenge Cloudflare déjà constaté en CI.
 - L'upstream `en/batcave` embarque `BatCave.kt`, `Filters.kt`, `Dto.kt` et `DleGuardResolver.kt` (résolveur DLE). Source non portée ; verdict `UNKNOWN` maintenu faute de sonde `CHALLENGE` exploitable par le gate.
+
+## Recheck local 2026-12-30
+
+- `GET https://batcave.biz` → **302** vers `/_c?t=...` (challenge DLE Guard), `server: cloudflare` ; challenge anti-bot déjà constaté en CI le 30/12/2026 (`OUI (Cloudflare, HTTP 404)`).
+- Upstream `en/batcave` inchangé sur le principe : `BatCave.kt` utilise `DleGuardResolver` et une synchronisation WebView. Source non portée ; verdict `UNKNOWN` maintenu.
