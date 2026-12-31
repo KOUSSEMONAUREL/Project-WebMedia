@@ -4,13 +4,12 @@ import type { Chapter, Manga, Page, SearchResult } from '../../../engine/types';
 // Transcompilation of keiyoushi src/en/comichubfree (ComicHubFree.kt,
 // KeiSource, libVersion 1.6). HTML directory site: popular/latest/search
 // share one list layout (`.movie-list-index > .cartoon-box`), details live
-// under `div.movie-info`, chapters paginate via `ul.pagination a[rel=next]`,
+// under `section.m-hero`, chapters paginate via `ul.pagination a[rel=next]`.
 function pickImage($img: { attr(name: string): string | undefined }): string {
   return $img.attr('data-src') ?? $img.attr('src') ?? '';
 }
 
 function parseEnglishDate(value: string): number | undefined {
-  // Upstream `DateTimeFormatter.ofPattern("d-MMM-yyyy", Locale.ENGLISH)`.
   const months: Record<string, number> = {
     jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
     jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11,
@@ -64,28 +63,30 @@ export class ComichubfreeScraper extends BaseScraper {
   async getMangaDetails(mangaUrl: string): Promise<Partial<Manga>> {
     const res = await this.get(mangaUrl);
     const $ = this.$(res.data);
-    const info = $('div.movie-info').first();
-    if (info.length === 0) return { url: mangaUrl, lang: this.lang };
-    const seriesInfo = info.find('div.series-info').first();
-    const textOf = (label: string): string => {
-      const dd = seriesInfo.find(`dt:contains("${label}") + dd`).first();
-      return dd.text().trim();
-    };
-    const status = textOf('Status:');
-    const genres = seriesInfo.find('dt:contains("Genres:") + dd a').toArray().map(el => $(el).text().trim()).filter(Boolean);
-    // The `h1` is an SEO string ("Read <Title> Comics Online for Free");
-    // upstream leaves the title unset in parseDetails (the listing title
-    // stands), so unwrap the site wrapper instead of storing the SEO text.
+    const hero = $('section.m-hero').first();
+    if (hero.length === 0) return { url: mangaUrl, lang: this.lang };
+
+    const authorEl = hero.find('dl.m-meta dt').toArray().find(el => $(el).text().trim().toLowerCase().startsWith('author'));
+    const author = authorEl ? $(authorEl).next('dd').text().trim() : undefined;
+
+    const statusEl = hero.find('a.m-status').first();
+    const statusText = statusEl.text().trim();
+
+    const genreEls = hero.find('ul.m-chips a.m-chip').toArray().map(el => $(el).text().trim()).filter(Boolean);
+
+    const image = hero.find('.m-hero__cover img').first();
+
     const rawTitle = $('h1').first().text().trim();
     const seoMatch = /^Read\s+(.+?)\s+Comics Online for Free$/i.exec(rawTitle);
+
     return {
       title: (seoMatch?.[1] ?? rawTitle) || undefined,
       url: mangaUrl,
-      thumbnailUrl: this.absUrl(pickImage(seriesInfo.find('img').first())),
-      description: info.find('div#film-content').first().text().trim() || undefined,
-      author: textOf('Author:') || undefined,
-      genre: genres.length > 0 ? genres.join(', ') : undefined,
-      status: status === 'Ongoing' ? 1 : status === 'Completed' ? 0 : 3,
+      thumbnailUrl: this.absUrl(pickImage(image)),
+      description: $('#film-content').first().text().trim() || undefined,
+      author: author || undefined,
+      genre: genreEls.length > 0 ? genreEls.join(', ') : undefined,
+      status: statusText === 'Ongoing' ? 1 : statusText === 'Completed' ? 0 : 3,
       lang: this.lang,
     };
   }
@@ -96,16 +97,18 @@ export class ComichubfreeScraper extends BaseScraper {
     while (nextUrl) {
       const res = await this.get(nextUrl);
       const $ = this.$(res.data);
-      $('div.episode-list > div > table > tbody > tr').each((_i, element) => {
+      $('section.episode-list a.m-chapters__link').each((_i, element) => {
         const $el = $(element);
-        const link = $el.find('a').first();
-        const href = link.attr('href') ?? '';
+        const href = $el.attr('href') ?? '';
         if (!href) return;
-        const dateText = $el.find('td').last().text().trim();
+        const titleSpan = $el.find('span.m-chapters__title').first();
+        const name = titleSpan.length > 0 ? titleSpan.text().trim() : $el.text().trim();
+        const dateEl = $el.find('time.m-chapters__date').first();
+        const dateUpload = parseEnglishDate(dateEl.text().trim());
         chapters.push({
-          name: link.text().trim(),
+          name,
           url: this.absUrl(href).replace(this.baseUrl, ''),
-          dateUpload: parseEnglishDate(dateText),
+          dateUpload,
         });
       });
       const next = $('ul.pagination a[rel=next]:not(hidden)').first().attr('href');
