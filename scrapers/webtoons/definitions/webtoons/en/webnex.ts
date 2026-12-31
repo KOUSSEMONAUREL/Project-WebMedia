@@ -118,7 +118,7 @@ export class WebnexScraper extends BaseScraper {
   readonly lang = 'en';
 
   async getPopular(page = 1): Promise<SearchResult> {
-    return this.browse(page, '', 'coverage');
+    return this.browse(page, '', 'popular');
   }
 
   async getLatest(page = 1): Promise<SearchResult> {
