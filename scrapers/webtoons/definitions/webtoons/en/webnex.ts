@@ -7,11 +7,9 @@ import type { Chapter, Manga, Page, SearchResult, MangaStatus } from '../../../e
 /**
  * Transcompilation of keiyoushi `en/webnex` (Webnex.kt).
  *
- * Next.js App Router site. Popular = /browse?sort=coverage, Latest =
- * /browse?sort=updated. The reader page's `pages` list lives in the RSC
- * flight payload; the site only server-renders the first few images, the
- * rest arrive in the hidden `div[id^="S:"]` chunks the client swaps into
- * `<template id="P:...">` placeholders — hence the asDocument surgery.
+ * Next.js App Router site. Popular = /browse?sort=popular, Latest =
+ * /browse?sort=updated. The reader requires a WebView and an encrypted pages
+ * payload, so getPageList is deliberately unsupported.
  *
  * Chapter listing follows upstream: each `li.ch-row` is one chapter (the
  * upload the site picked) plus the other groups' uploads in its
@@ -50,25 +48,6 @@ function chapterIdFromHref(href: string, baseUrl: string): string {
   } catch {
     return '';
   }
-}
-
-// Either `"wnx_name=value; Path=..."` or `["wnx_name=value", "Path=...", ...]`.
-const SCRIPT_COOKIE_REGEX = /"wnx_\w+=[^"]+"(?:\s*,\s*"[^"]*")*/;
-const STRING_LITERAL_REGEX = /"([^"]*)"/g;
-
-function extractScriptCookie(html: string): string {
-  const match = SCRIPT_COOKIE_REGEX.exec(html);
-  if (!match) return '';
-  return Array.from(match[0].matchAll(STRING_LITERAL_REGEX), literal => literal[1]).join('; ');
-}
-
-function extractPagesUrl(html: string): string | null {
-  const value = extractNextJsHtml(
-    html,
-    node => isJsonObject(node) && typeof node.pagesUrl === 'string' && isJsonObject(node.series),
-  );
-  if (!isJsonObject(value) || typeof value.pagesUrl !== 'string') return null;
-  return value.pagesUrl;
 }
 
 // Keep line breaks and links; descriptions render as Markdown.
@@ -305,60 +284,8 @@ export class WebnexScraper extends BaseScraper {
     return chapters;
   }
 
-  private responseCookie(res: unknown): string {
-    const raw = (res as { headers?: Record<string, unknown> })?.headers?.['set-cookie'];
-    return Array.isArray(raw)
-      ? raw.map(value => String(value).split(';')[0]).join('; ')
-      : typeof raw === 'string' ? raw.split(';')[0] : '';
-  }
-
-  private responseUrl(res: unknown, fallback: string): string {
-    const final = (res as { request?: { res?: { responseUrl?: string } } })?.request?.res?.responseUrl;
-    return final && final.length > 0 ? final : fallback;
-  }
-
-  async getPageList(chapterUrl: string): Promise<Page[]> {
-    const chapterAbs = this.absUrl(chapterUrl);
-    // The reader endpoint is gated by a per-chapter `wnx_reader` cookie that
-    // the chapter page sets from a script on navigation.
-    let chapterRes = await this.get(chapterAbs);
-    let html = String(chapterRes.data);
-    let readerUrl = this.responseUrl(chapterRes, chapterAbs);
-    let cookie = [this.responseCookie(chapterRes), extractScriptCookie(html)].filter(Boolean).join('; ');
-    // "Opening series" interstitial: the page sets a cookie from inline JS
-    // and reloads. Upstream retries the same request with that cookie.
-    if (/<title>Opening series<\/title>/.test(html)) {
-      chapterRes = await this.get(readerUrl, { headers: cookie ? { Cookie: cookie } : undefined });
-      html = String(chapterRes.data);
-      readerUrl = this.responseUrl(chapterRes, readerUrl);
-      cookie = [cookie, this.responseCookie(chapterRes), extractScriptCookie(html)].filter(Boolean).join('; ');
-    }
-    // Upstream reads `pagesUrl` from the reader's RSC props and fetches it as
-    // a same-origin XHR, the way the reader itself does.
-    const pagesPath = extractPagesUrl(html) ?? new URL(readerUrl).pathname.replace(/\/$/, '') + '/pages';
-    const pagesUrl = new URL(pagesPath, readerUrl).toString();
-    const res = await this.get(pagesUrl, {
-      headers: {
-        'Sec-Fetch-Dest': 'empty',
-        'Sec-Fetch-Mode': 'cors',
-        'Sec-Fetch-Site': 'same-origin',
-        ...(cookie ? { Cookie: cookie } : {}),
-      },
-    });
-    let data: unknown;
-    try {
-      data = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
-    } catch {
-      return [];
-    }
-    if (!data || typeof data !== 'object' || !Array.isArray((data as { pages?: unknown }).pages)) return [];
-    const pages: Page[] = [];
-    for (const p of (data as { pages: unknown[] }).pages) {
-      const url = typeof p === 'string' ? p : '';
-      if (!url) continue;
-      pages.push({ index: pages.length, imageUrl: new URL(url, readerUrl).toString() });
-    }
-    return pages;
+  async getPageList(_chapterUrl: string): Promise<Page[]> {
+    throw new Error('Webnex: getPageList() not implemented (reader requires a WebView and an encrypted pages payload)');
   }
 
   // Mirror of Webnex.asDocument(): Next.js streams late chunks as hidden
