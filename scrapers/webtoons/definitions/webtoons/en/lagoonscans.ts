@@ -2,7 +2,7 @@ import { MangaThemesiaScraper } from '../../../engine/mangathemesia';
 
 export class LagoonScansScraper extends MangaThemesiaScraper {
   constructor() {
-    super('Lagoon Scans', 'https://lagoonscans.net', 'en');
+    super('Lagoon Scans', 'https://lagoonscans.com', 'en');
   }
 }
 
