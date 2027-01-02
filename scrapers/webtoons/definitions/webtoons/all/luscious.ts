@@ -2,136 +2,22 @@ import { BaseScraper, requestAbortStorage } from '../../../engine/base';
 import type { Manga, Chapter, Page, SearchResult } from '../../../engine/types';
 
 const BASE_URL = 'https://www.luscious.net';
-const API_URL = `${BASE_URL}/graphql/nobatch/`;
+const API_URL = `${BASE_URL}/api/v1`;
 const CDN_BASE = 'https://ah-img.luscious.net/';
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+const ALBUMS_PER_PAGE = 30;
 const PICTURES_PER_PAGE = 50;
 const PAGES_PER_REQUEST = 40;
 const PICTURES_PER_PART = 1000;
+const LOGGED_OUT_LIMIT = 1000;
 const OLDEST = 'date_oldest';
-const INTEREST_FILTER = { name: 'audience_ids', value: '+1+10+2+3+5+6+8+9' };
-
-const ALBUM_LIST_QUERY = `
-  query AlbumList($input: AlbumListInput!) {
-    album {
-      list(input: $input) {
-        info {
-          page
-          has_next_page
-        }
-        items {
-          url
-          title
-          cover {
-            url
-            width
-            height
-          }
-        }
-      }
-    }
-  }
-`;
-
-const ALBUM_GET_QUERY = `
-  query AlbumGet($id: ID!, $pictures: PictureListInput!) {
-    album {
-      get(id: $id) {
-        ... on Album {
-          __typename
-          id
-          title
-          labels
-          description
-          created
-          modified
-          number_of_pictures
-          number_of_animated_pictures
-          url
-          cover {
-            width
-            height
-            url
-          }
-          content {
-            id
-            title
-            url
-          }
-          language {
-            id
-            title
-            url
-          }
-          tags {
-            category
-            text
-            url
-            count
-          }
-          genres {
-            id
-            title
-            slug
-            url
-          }
-          audiences {
-            id
-            title
-            url
-          }
-        }
-        ... on MutationError {
-          errors {
-            code
-            message
-          }
-        }
-      }
-    }
-    picture {
-      list(input: $pictures) {
-        info {
-          total_items
-        }
-      }
-    }
-  }
-`;
-
-interface GqlError {
-  message?: string;
-}
-
-interface GqlResponse<T> {
-  data?: T;
-  errors?: GqlError[];
-}
+const POPULAR = 'rating_all_time';
+const LATEST = 'date_newest';
 
 interface CoverDto {
   url?: string | null;
   width?: number | null;
   height?: number | null;
-}
-
-interface AlbumListDto {
-  info?: {
-    page?: number;
-    has_next_page?: boolean;
-  };
-  items?: AlbumListItemDto[] | null;
-}
-
-interface AlbumListItemDto {
-  url: string;
-  title: string;
-  cover?: CoverDto | null;
-}
-
-interface AlbumListData {
-  album?: {
-    list?: AlbumListDto | null;
-  };
 }
 
 interface NamedItemDto {
@@ -147,12 +33,11 @@ interface TagDto {
   count?: number | null;
 }
 
-interface MutationErrorDto {
-  errors?: Array<{ code?: number; message?: string }> | null;
+interface UserDto {
+  display_name?: string | null;
 }
 
 interface AlbumDto {
-  __typename?: string;
   id?: string;
   title?: string;
   labels?: string[] | null;
@@ -161,26 +46,35 @@ interface AlbumDto {
   modified?: number | null;
   number_of_pictures?: number | null;
   number_of_animated_pictures?: number | null;
+  number_of_favorites?: number | null;
   url?: string;
   cover?: CoverDto | null;
+  cover_variants?: CoverDto[] | null;
   content?: NamedItemDto | null;
   language?: NamedItemDto | null;
   tags?: TagDto[] | null;
   genres?: NamedItemDto[] | null;
   audiences?: NamedItemDto[] | null;
+  created_by?: UserDto | null;
+  is_manga?: boolean;
+  is_sfw?: boolean;
 }
 
-interface AlbumGetData {
-  album?: {
-    get?: AlbumDto | MutationErrorDto | null;
+interface AlbumListDto {
+  info?: {
+    page?: number;
+    has_next_page?: boolean;
+    total_items?: number;
   };
-  picture?: {
-    list?: {
-      info?: {
-        total_items?: number;
-      };
-    } | null;
-  };
+  items?: AlbumDto[] | null;
+}
+
+interface AlbumPictureListDto {
+  info?: {
+    total_items?: number;
+    has_next_page?: boolean;
+  } | null;
+  items?: PictureDto[] | null;
 }
 
 interface ThumbnailDto {
@@ -193,28 +87,15 @@ interface PictureDto {
   title?: string | null;
   url?: string | null;
   created?: number | null;
+  number_of_views?: number | null;
+  number_of_favorites?: number | null;
   thumbnails?: ThumbnailDto[] | null;
   url_to_original?: string | null;
   url_to_video?: string | null;
 }
 
-interface PictureListDto {
-  info?: {
-    total_items?: number;
-  } | null;
-  items?: PictureDto[] | null;
-}
-
-interface PictureListData {
-  picture?: Record<string, PictureListDto | undefined> | null;
-}
-
 interface ApiErrorDto {
   error?: string;
-}
-
-interface GraphQlVariables {
-  [key: string]: unknown;
 }
 
 interface Part {
@@ -230,57 +111,82 @@ export class LusciousScraper extends BaseScraper {
   readonly baseUrl = BASE_URL;
   readonly lang = 'all';
 
-  private async graphql<T>(
-    query: string,
-    operationName: string,
-    variables: GraphQlVariables,
-  ): Promise<T> {
-    const res = await fetch(API_URL, {
-      method: 'POST',
-      headers: {
-        'User-Agent': USER_AGENT,
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-        Origin: this.baseUrl,
-        Referer: `${this.baseUrl}/`,
-      },
-      body: JSON.stringify({ query, operationName, variables }),
-      signal: requestAbortStorage.getStore(),
-    });
-    if (!res.ok) throw new Error(`GraphQL request failed: ${res.status}`);
-    const payload = await res.json() as GqlResponse<T>;
-    if (payload.errors?.length) {
-      throw new Error(payload.errors.map(error => error.message).filter(Boolean).join('; ') || 'GraphQL error');
-    }
-    if (!payload.data) throw new Error('Empty GraphQL response');
-    return payload.data;
+  private headers(referer = `${this.baseUrl}/`): Record<string, string> {
+    return {
+      'User-Agent': USER_AGENT,
+      Accept: 'application/json',
+      Origin: this.baseUrl,
+      Referer: referer,
+    };
   }
 
-  private toManga(item: AlbumListItemDto): Manga {
+  private async requestJson<T>(url: string, init: RequestInit = {}, referer?: string): Promise<T> {
+    const res = await fetch(url, {
+      ...init,
+      headers: {
+        ...this.headers(referer),
+        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(init.headers as Record<string, string> | undefined),
+      },
+      signal: requestAbortStorage.getStore(),
+    });
+    const text = await res.text();
+    let payload: T & ApiErrorDto = {} as T & ApiErrorDto;
+    if (text) {
+      try {
+        payload = JSON.parse(text) as T & ApiErrorDto;
+      } catch {
+        if (!res.ok) throw new Error(`Luscious request failed: ${res.status}`);
+        throw new Error('Invalid JSON response from Luscious');
+      }
+    }
+    if (!res.ok) {
+      throw new Error(payload.error || `Luscious request failed: ${res.status}`);
+    }
+    return payload;
+  }
+
+  private async apiGet<T>(path: string, id: string, referer?: string): Promise<T> {
+    const url = `${API_URL}/${path}?id=${encodeURIComponent(id)}`;
+    return this.requestJson<T>(url, {}, referer);
+  }
+
+  private async apiPost<T>(path: string, body: unknown, referer?: string): Promise<T> {
+    return this.requestJson<T>(`${API_URL}/${path}`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }, referer);
+  }
+
+  private largestCover(covers: CoverDto[] | null | undefined, fallback?: CoverDto | null): string {
+    const all = [...(covers ?? [])];
+    if (fallback) all.push(fallback);
+    const largest = all.reduce<CoverDto | undefined>((best, current) => {
+      const area = (current.width ?? 0) * (current.height ?? 0);
+      const bestArea = (best?.width ?? 0) * (best?.height ?? 0);
+      return !best || area > bestArea ? current : best;
+    }, undefined);
+    return largest?.url ? this.absUrl(largest.url) : '';
+  }
+
+  private toManga(item: AlbumDto): Manga {
     return {
-      title: item.title,
-      url: this.absUrl(item.url),
-      thumbnailUrl: item.cover?.url ? this.absUrl(item.cover.url) : '',
+      title: item.title ?? '',
+      url: this.absUrl(item.url ?? ''),
+      thumbnailUrl: this.largestCover(item.cover_variants, item.cover),
       lang: this.lang,
     };
   }
 
   private async albumList(page: number, display: string, query = ''): Promise<SearchResult> {
-    const filters: Array<{ name: string; value: string }> = [INTEREST_FILTER];
+    const filters: Array<{ name: string; value: string }> = [];
     if (query) filters.push({ name: 'search_query', value: query });
-    const data = await this.graphql<AlbumListData>(
-      ALBUM_LIST_QUERY,
-      'AlbumList',
-      {
-        input: {
-          display,
-          page,
-          filters,
-        },
-      },
-    );
-    const list = data.album?.list;
-    if (!list) throw new Error('Album list not found');
+    const list = await this.apiPost<AlbumListDto>('album/list', {
+      display,
+      page,
+      items_per_page: ALBUMS_PER_PAGE,
+      filters,
+    });
     return {
       mangas: (list.items ?? []).map(item => this.toManga(item)),
       hasNextPage: Boolean(list.info?.has_next_page),
@@ -288,15 +194,15 @@ export class LusciousScraper extends BaseScraper {
   }
 
   async getPopular(page = 1): Promise<SearchResult> {
-    return this.albumList(page, 'rating_all_time');
+    return this.albumList(page, POPULAR);
   }
 
   async getLatest(page = 1): Promise<SearchResult> {
-    return this.albumList(page, 'date_newest');
+    return this.albumList(page, LATEST);
   }
 
   async getSearch(query: string, page = 1): Promise<SearchResult> {
-    return this.albumList(page, 'rating_all_time', query.trim());
+    return this.albumList(page, POPULAR, query.trim());
   }
 
   private albumId(url: string): string {
@@ -307,7 +213,10 @@ export class LusciousScraper extends BaseScraper {
       pathname = url.split(/[?#]/)[0];
     }
     const segments = pathname.split('/').filter(Boolean);
-    const segment = segments[0] === 'albums' ? segments[1] ?? '' : segments[segments.length - 1] ?? '';
+    let segment = '';
+    if (segments[0] === 'albums') segment = segments[1] ?? '';
+    else if (segments[0] === 'pictures' && segments[1] === 'album') segment = segments[2] ?? '';
+    if (!segment) segment = segments[segments.length - 1] ?? '';
     const index = segment.lastIndexOf('_');
     const id = index >= 0 ? segment.slice(index + 1) : segment;
     if (!id) throw new Error('Album id not found');
@@ -323,44 +232,45 @@ export class LusciousScraper extends BaseScraper {
     };
   }
 
-  private async getAlbum(id: string): Promise<{ album: AlbumDto; listed: number }> {
-    const data = await this.graphql<AlbumGetData>(
-      ALBUM_GET_QUERY,
-      'AlbumGet',
-      {
-        id,
-        pictures: this.pictureListInput(id, OLDEST, 1),
-      },
-    );
-    const album = data.album?.get;
-    if (!album) throw new Error('Album not found');
-    if ('errors' in album && Array.isArray(album.errors)) {
-      const message = album.errors.map(error => error.message).filter(Boolean).join('; ');
-      throw new Error(message || 'Album error');
-    }
-    const full = album as AlbumDto;
-    if (!full.title) throw new Error('Album not found');
-    const listed = data.picture?.list?.info?.total_items ?? 0;
-    return { album: full, listed };
+  private async getPicturePage(id: string, order: string, page: number): Promise<AlbumPictureListDto> {
+    return this.apiPost<AlbumPictureListDto>('picture/list_in_album', this.pictureListInput(id, order, page));
+  }
+
+  private async getAlbum(id: string, order = OLDEST): Promise<{ album: AlbumDto; firstPage: AlbumPictureListDto; listed: number }> {
+    const [album, firstPage] = await Promise.all([
+      this.apiGet<AlbumDto>('album/get', id),
+      this.getPicturePage(id, order, 1),
+    ]);
+    if (!album.title) throw new Error('Album not found');
+    return { album, firstPage, listed: firstPage.info?.total_items ?? 0 };
+  }
+
+  private tagsOf(tags: TagDto[], category: string): string[] {
+    return tags
+      .filter(tag => tag.category === category)
+      .map(tag => (tag.text ?? '').replace(/^[^:]*:\s*/, '').trim())
+      .filter(Boolean);
   }
 
   private parseDetails(album: AlbumDto, listed: number): Partial<Manga> {
+    const tags = album.tags ?? [];
     const genres = [
       album.language?.title,
       ...(album.labels ?? []),
       ...(album.genres ?? []).map(item => item.title),
       ...(album.audiences ?? []).map(item => item.title),
-      ...(album.tags ?? []).map(tag => tag.text),
+      ...tags.map(tag => tag.text),
       album.content?.title,
     ]
       .map(value => value?.trim())
       .filter((value): value is string => Boolean(value));
 
-    const artistTag = (album.tags ?? []).find(tag => tag.text?.includes('Artist:'));
-    const artist = artistTag?.text?.split(':').slice(1).join(':').trim() || undefined;
+    const artists = this.tagsOf(tags, 'Artist');
+    const artist = artists.join(', ') || undefined;
     const totalPictures = album.number_of_pictures ?? 0;
+    const isCut = listed === LOGGED_OUT_LIMIT && totalPictures > listed;
     const descriptionParts: string[] = [];
-    if (listed < totalPictures) {
+    if (isCut) {
       descriptionParts.push(`Log in via WebView to list all ${totalPictures} pictures`);
     }
     if (album.description?.trim()) descriptionParts.push(album.description.trim());
@@ -368,20 +278,24 @@ export class LusciousScraper extends BaseScraper {
     if (album.number_of_animated_pictures !== undefined && album.number_of_animated_pictures !== null) {
       descriptionParts.push(`Animated Pictures: ${album.number_of_animated_pictures}`);
     }
+    if (album.created_by?.display_name) {
+      descriptionParts.push(`Uploader: ${album.created_by.display_name}`);
+    }
 
     return {
       title: album.title,
       url: album.url ? this.absUrl(album.url) : undefined,
-      thumbnailUrl: album.cover?.url ? this.absUrl(album.cover.url) : '',
-      artist: artist || undefined,
-      author: artist || undefined,
+      thumbnailUrl: this.largestCover(album.cover_variants, album.cover),
+      artist,
+      author: artist,
       description: descriptionParts.join('\n\n') || undefined,
-      genre: genres.join(', ') || undefined,
+      genre: [...new Set(genres)].join(', ') || undefined,
     };
   }
 
   async getMangaDetails(mangaUrl: string): Promise<Partial<Manga>> {
-    const { album, listed } = await this.getAlbum(this.albumId(mangaUrl));
+    const id = this.albumId(mangaUrl);
+    const { album, listed } = await this.getAlbum(id);
     const details = this.parseDetails(album, listed);
     if (!details.url) details.url = this.absUrl(mangaUrl);
     return details;
@@ -396,7 +310,8 @@ export class LusciousScraper extends BaseScraper {
   }
 
   async getChapterList(mangaUrl: string): Promise<Chapter[]> {
-    const { album, listed } = await this.getAlbum(this.albumId(mangaUrl));
+    const id = this.albumId(mangaUrl);
+    const { album, listed } = await this.getAlbum(id);
     if (listed <= 0) return [];
 
     const order = OLDEST;
@@ -406,17 +321,15 @@ export class LusciousScraper extends BaseScraper {
 
     for (let from = 1; from <= listed; from += PICTURES_PER_PART) {
       const to = Math.min(from + PICTURES_PER_PART - 1, listed);
-      const holdsNewest = to === listed;
       parts.push({
         order,
         from,
         to,
         url: this.partUrl(mangaUrl, order, from, to),
-        date: holdsNewest ? modified : created,
+        date: to === listed ? modified : created,
       });
     }
 
-    parts.sort((a, b) => a.from - b.from);
     return parts
       .map((part, index) => ({
         url: part.url,
@@ -436,31 +349,14 @@ export class LusciousScraper extends BaseScraper {
     order: string,
     firstPage: number,
     lastPage: number,
-  ): Promise<PictureListDto[]> {
+  ): Promise<AlbumPictureListDto[]> {
     const pages: number[] = [];
     for (let page = firstPage; page <= lastPage; page++) pages.push(page);
-
-    const result: PictureListDto[] = [];
+    const result: AlbumPictureListDto[] = [];
     for (let start = 0; start < pages.length; start += PAGES_PER_REQUEST) {
       const batch = pages.slice(start, start + PAGES_PER_REQUEST);
-      const definitions = batch.map((_, index) => `$p${index}: PictureListInput!`).join(', ');
-      const selections = batch
-        .map((_, index) => `p${index}: list(input: $p${index}) { info { total_items } items { url_to_original url_to_video thumbnails { url width height } } }`)
-        .join(' ');
-      const query = `query AlbumListOwnPictures(${definitions}) { picture { ${selections} } }`;
-      const variables: GraphQlVariables = {};
-      batch.forEach((page, index) => {
-        variables[`p${index}`] = this.pictureListInput(id, order, page);
-      });
-      const data = await this.graphql<PictureListData>(
-        query,
-        'AlbumListOwnPictures',
-        variables,
-      );
-      const picture = data.picture ?? {};
-      for (let index = 0; index < batch.length; index++) {
-        result.push(picture[`p${index}`] ?? { info: { total_items: 0 }, items: [] });
-      }
+      const loaded = await Promise.all(batch.map(page => this.getPicturePage(id, order, page)));
+      result.push(...loaded);
     }
     return result;
   }
@@ -469,19 +365,7 @@ export class LusciousScraper extends BaseScraper {
     const segments = new URL(chapterUrl, this.baseUrl).pathname.split('/').filter(Boolean);
     const id = segments[segments.indexOf('id') + 1];
     if (!id) throw new Error('Picture id not found');
-    const res = await fetch(`${this.baseUrl}/api/v1/picture/get?id=${encodeURIComponent(id)}`, {
-      headers: {
-        'User-Agent': USER_AGENT,
-        Accept: 'application/json',
-        Origin: this.baseUrl,
-        Referer: `${this.baseUrl}/`,
-      },
-      signal: requestAbortStorage.getStore(),
-    });
-    const payload = await res.json() as PictureDto & ApiErrorDto;
-    if (res.status === 404) throw new Error(payload.error || 'Picture not found');
-    if (!res.ok) throw new Error(payload.error || `Picture request failed: ${res.status}`);
-    return payload;
+    return this.apiGet<PictureDto>('picture/get', id, `${this.baseUrl}/`);
   }
 
   private largestThumbnail(picture: PictureDto): ThumbnailDto | undefined {
@@ -498,18 +382,19 @@ export class LusciousScraper extends BaseScraper {
   }
 
   private pictureUrl(picture: PictureDto): string {
-    if (picture.url_to_video) {
-      const still = this.resolveCdn(this.largestThumbnail(picture)?.url);
-      const video = new URL(picture.url_to_video, CDN_BASE);
-      video.host = 'ah-img.luscious.net';
+    const video = picture.url_to_video ? new URL(picture.url_to_video, CDN_BASE) : null;
+    if (video?.hostname === 'cdnio.luscious.net') {
+      video.hostname = 'ah-img.luscious.net';
       video.search = '';
       const segments = video.pathname.split('/');
       const name = segments[segments.length - 1] ?? '';
       segments[segments.length - 1] = name.replace(/\.mp4$/, '') + '.gif';
       video.pathname = segments.join('/');
+      const still = this.resolveCdn(this.largestThumbnail(picture)?.url);
       if (still) video.hash = still;
       return video.toString();
     }
+    if (picture.url_to_video) return this.resolveCdn(picture.url_to_video);
     if (picture.url_to_original) return this.resolveCdn(picture.url_to_original);
     const largest = this.largestThumbnail(picture);
     if (largest?.url) return this.resolveCdn(largest.url);
@@ -531,24 +416,27 @@ export class LusciousScraper extends BaseScraper {
     if (!Number.isFinite(from) || !Number.isFinite(to)) throw new Error('Refresh the chapter list');
 
     const id = this.albumId(chapterUrl);
-    const lists = await this.getPicturePages(
-      id,
-      order,
-      this.listPageOf(from),
-      this.listPageOf(to),
-    );
+    const lists = await this.getPicturePages(id, order, this.listPageOf(from), this.listPageOf(to));
     const pictures = lists
       .flatMap(list => list.items ?? [])
       .slice((from - 1) % PICTURES_PER_PAGE)
       .slice(0, to - from + 1);
-    if (pictures.length === 0 && from > (lists[0]?.info?.total_items ?? 0)) {
-      throw new Error('Log in via WebView to view these pictures');
+    if (pictures.length === 0) {
+      const album = await this.apiGet<AlbumDto>('album/get', id);
+      if (listedNeedsLogin(album, lists[0])) {
+        throw new Error('Log in via WebView to view these pictures');
+      }
     }
     return pictures.map((picture, index) => ({
       index,
       imageUrl: this.pictureUrl(picture),
     }));
   }
+}
+
+function listedNeedsLogin(album: AlbumDto, firstPage?: AlbumPictureListDto): boolean {
+  const listed = firstPage?.info?.total_items ?? 0;
+  return listed >= LOGGED_OUT_LIMIT && (album.number_of_pictures ?? 0) > listed;
 }
 
 export default LusciousScraper;
